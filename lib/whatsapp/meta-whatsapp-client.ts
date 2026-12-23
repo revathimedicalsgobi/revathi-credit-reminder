@@ -119,7 +119,7 @@ Hello *${payload.customerName}*,
 
 Thank you for your visit. Here is your bill and cumulative account statement:
 
-📅 *Bill Date:* ${formattedDate}
+🔹 *Bill Date:* ${formattedDate}
 
 🛒 *Today's Items:*
 ${itemsText}
@@ -149,7 +149,7 @@ Hello *${payload.customerName}*,
 
 Here is your sale bill summary from *${payload.pharmacyName}*:
 
-📅 *Date:* ${formattedDate}
+🔹 *Date:* ${formattedDate}
 
 🛒 *Items:*
 ${itemsText}

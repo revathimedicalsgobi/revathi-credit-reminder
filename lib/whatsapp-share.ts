@@ -103,7 +103,7 @@ Hello *${customerGreeting}*,
 We have received your consolidated payment against *${data.billAllocations.length} bills*:
 
 📄 *Receipt No:* *${data.receiptNumber}*
-📅 *Payment Date:* ${dateStr}
+🔹 *Payment Date:* ${dateStr}
 💵 *Total Amount Received:* *${amountStr}*
 💳 *Payment Mode:* *${data.paymentMode || 'CASH'}*${notesLine}
 
@@ -134,7 +134,7 @@ Hello *${customerGreeting}*,
 This is your official payment acknowledgement receipt:
 
 📄 *Receipt No:* *${data.receiptNumber}*
-📅 *Payment Date:* ${dateStr}${billLine}
+🔹 *Payment Date:* ${dateStr}${billLine}
 💵 *Amount Received:* *${amountStr}*
 💳 *Payment Mode:* *${data.paymentMode || 'CASH'}*${notesLine}
 
@@ -205,7 +205,7 @@ Hello *${customerGreeting}*,
 
 Thank you for your visit. Here is your bill and cumulative account statement:
 
-📅 *Bill Date:* ${dateStr}
+🔹 *Bill Date:* ${dateStr}
 
 🛒 *Today's Items:*
 ${itemsList}
@@ -235,7 +235,7 @@ Hello *${customerGreeting}*,
 
 Thank you for your visit to *${pharmacy}*.
 
-📅 *Date:* ${dateStr}
+🔹 *Date:* ${dateStr}
 
 🛒 *Bill Items:*
 ${itemsList}
@@ -412,7 +412,7 @@ export function buildWhatsAppStockArrivalText(data: WhatsAppStockArrivalData): s
   const pharmacy = data.pharmacyName || 'Revathi Medicals & Distributors';
   const customerGreeting = formatCustomerSalutation(data.customerName);
   const qtyLine = data.quantity && data.quantity.trim() ? `• 🔢 *Quantity:* ${data.quantity.trim()}\n` : '';
-  const dateLine = data.requestedDate ? `• 📅 *Ordered On:* ${formatShortDate(data.requestedDate)}\n` : '';
+  const dateLine = data.requestedDate ? `• 🔹 *Ordered On:* ${formatShortDate(data.requestedDate)}\n` : '';
   const notesLine = data.notes && data.notes.trim() ? `• 📝 *Note:* ${data.notes.trim()}\n` : '';
 
   return `━━━━━━━━━━━━━━━━━━━━━━━
