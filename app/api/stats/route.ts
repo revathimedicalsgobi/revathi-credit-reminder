@@ -13,25 +13,40 @@ export async function GET() {
     const todayStart = startOfDay(new Date()).toISOString();
     const todayEnd = endOfDay(new Date()).toISOString();
 
-    // 1. Purchases recorded today
-    const { data: todayPurchases, error: pErr } = await supabase
-      .from('purchases')
-      .select('id, amount_payable')
-      .gte('purchase_date', todayStart)
-      .lte('purchase_date', todayEnd);
+    // Run all 4 dashboard stat queries in parallel for fast response
+    const [todayRes, activeRes, todayLogsRes, paidTodayRes] = await Promise.all([
+      supabase
+        .from('purchases')
+        .select('id, amount_payable')
+        .gte('purchase_date', todayStart)
+        .lte('purchase_date', todayEnd),
+      supabase
+        .from('purchases')
+        .select(`
+          id, customer_id, amount_payable, payment_status, payment_received_at,
+          audit_logs(id, purchase_id, previous_status, new_status, notes, changed_at)
+        `)
+        .eq('payment_status', 'PENDING'),
+      supabase
+        .from('audit_logs')
+        .select('id, purchase_id, previous_status, new_status, notes, changed_at')
+        .gte('changed_at', todayStart)
+        .lte('changed_at', todayEnd),
+      supabase
+        .from('purchases')
+        .select('id, amount_payable')
+        .eq('payment_status', 'PAID')
+        .gte('payment_received_at', todayStart)
+        .lte('payment_received_at', todayEnd),
+    ]);
 
-    if (pErr) throw pErr;
+    if (todayRes.error) throw todayRes.error;
+    if (activeRes.error) throw activeRes.error;
 
-    // 2. All pending & partial purchases with their audit logs to compute accurate outstanding balance
-    const { data: activePurchases, error: pendErr } = await supabase
-      .from('purchases')
-      .select(`
-        id, customer_id, amount_payable, payment_status, payment_received_at,
-        audit_logs(*)
-      `)
-      .eq('payment_status', 'PENDING');
-
-    if (pendErr) throw pendErr;
+    const todayPurchases = todayRes.data;
+    const activePurchases = activeRes.data;
+    const todayAuditLogs = todayLogsRes.data;
+    const paidTodayPurchases = paidTodayRes.data;
 
     let pendingAmount = 0;
     const pendingCustomersSet = new Set<string>();
@@ -46,13 +61,6 @@ export async function GET() {
       }
     }
 
-    // 3. Payments received today (from today's payment audit logs and today's fully paid purchases)
-    const { data: todayAuditLogs } = await supabase
-      .from('audit_logs')
-      .select('*')
-      .gte('changed_at', todayStart)
-      .lte('changed_at', todayEnd);
-
     let paymentsReceivedTodayCount = 0;
     let paymentsReceivedTodayAmount = 0;
 
@@ -66,14 +74,6 @@ export async function GET() {
         countedPurchaseIds.add(log.purchase_id);
       }
     }
-
-    // Also check purchases marked PAID today if not already captured in structured audit logs
-    const { data: paidTodayPurchases } = await supabase
-      .from('purchases')
-      .select('id, amount_payable')
-      .eq('payment_status', 'PAID')
-      .gte('payment_received_at', todayStart)
-      .lte('payment_received_at', todayEnd);
 
     for (const p of paidTodayPurchases || []) {
       if (!countedPurchaseIds.has(p.id)) {

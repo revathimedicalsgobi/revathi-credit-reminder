@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 
 import { createClient } from '@/lib/supabase/client';
+import { getCachedSettings } from '@/lib/settings-cache';
 
 export function Navbar() {
   const pathname = usePathname();
@@ -35,14 +36,11 @@ export function Navbar() {
       }
     });
 
-    fetch('/api/settings')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.settings?.pharmacy_name) {
-          setPharmacyName(data.settings.pharmacy_name);
-        }
-      })
-      .catch(() => {});
+    getCachedSettings().then((settings) => {
+      if (settings?.pharmacy_name) {
+        setPharmacyName(settings.pharmacy_name);
+      }
+    });
   }, []);
 
   // Close mobile menu on route change
@@ -68,15 +66,20 @@ export function Navbar() {
           {/* Logo & Pharmacy Name */}
           <div className="flex items-center space-x-3">
             <Link href="/" className="flex items-center space-x-2.5 group">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 group-hover:scale-105 transition-transform flex-shrink-0">
-                <ReceiptText className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-0.5 shadow-sm group-hover:scale-105 transition-transform flex-shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/revathi-logo.png"
+                  alt="Revathi Medicals"
+                  className="w-full h-full object-contain"
+                />
               </div>
               <div className="min-w-0">
-                <span className="text-sm sm:text-base font-bold text-slate-900 tracking-tight truncate block">
+                <span className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate block">
                   {pharmacyName}
                 </span>
-                <span className="text-[10px] sm:text-xs font-medium text-emerald-600 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3" /> Sales & Credit Manager
+                <span className="text-[10px] sm:text-xs font-bold text-[#007A33] flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-[#E67E22]" /> Your Partner in Health
                 </span>
               </div>
             </Link>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import {
   ShoppingBag,
@@ -27,6 +27,8 @@ import { PaymentStatusBadge } from '@/components/StatusBadge';
 import { PaymentReceivedModal } from '@/components/PaymentReceivedModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
+import { BulkPaymentModal } from '@/components/BulkPaymentModal';
+import { getCachedSettings } from '@/lib/settings-cache';
 import { buildWhatsAppReminderText, buildWhatsAppThankYouText, getWhatsAppDirectUrl } from '@/lib/whatsapp-share';
 
 export default function DashboardPage() {
@@ -44,7 +46,24 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'PENDING' | 'PAID' | 'ALL'>('PENDING');
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+
+  // Debounce search input to prevent firing API calls on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Multi-bill payment modal state for Dashboard
+  const [bulkModalCustomer, setBulkModalCustomer] = useState<{
+    customerId: string;
+    customerName: string;
+    whatsappNumber: string;
+    bills: Purchase[];
+  } | null>(null);
 
   const [activePaymentModal, setActivePaymentModal] = useState<{
     purchaseId: string;
@@ -89,52 +108,55 @@ export default function DashboardPage() {
     }
   };
 
-  const fetchData = useCallback(async () => {
+  const fetchStats = useCallback(async () => {
     try {
-      const timestamp = Date.now();
-      const filterParam = statusFilter === 'ALL' ? '' : `status=${statusFilter}`;
-      const searchParam = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : '';
-
-      const [statsRes, purchasesRes] = await Promise.all([
-        fetch(`/api/stats?t=${timestamp}`, { cache: 'no-store' }),
-        fetch(`/api/purchases?t=${timestamp}&${filterParam}${searchParam}`, { cache: 'no-store' }),
-      ]);
-
-      const [statsData, purchasesData] = await Promise.all([
-        statsRes.json().catch(() => ({})),
-        purchasesRes.json().catch(() => ({})),
-      ]);
-
+      const statsRes = await fetch('/api/stats', { cache: 'no-store' });
+      const statsData = await statsRes.json().catch(() => ({}));
       if (statsData?.stats) {
         setStats(statsData.stats);
       }
+    } catch (err) {
+      console.error('Failed to fetch stats', err);
+    }
+  }, []);
+
+  const fetchPurchases = useCallback(async () => {
+    try {
+      const filterParam = statusFilter === 'ALL' ? '' : `status=${statusFilter}`;
+      const searchParam = debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : '';
+      const purchasesRes = await fetch(`/api/purchases?${filterParam}${searchParam}`, { cache: 'no-store' });
+      const purchasesData = await purchasesRes.json().catch(() => ({}));
       if (purchasesData?.purchases) {
         setPurchases(purchasesData.purchases);
       }
     } catch (err) {
-      console.error('Failed to fetch dashboard data', err);
+      console.error('Failed to fetch purchases', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [statusFilter, searchTerm]);
+  }, [statusFilter, debouncedSearch]);
 
+  const fetchData = useCallback(async () => {
+    await Promise.all([fetchStats(), fetchPurchases()]);
+  }, [fetchStats, fetchPurchases]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchStats();
+  }, [fetchStats]);
 
-  // Fetch settings for pharmacy name & upiId
   useEffect(() => {
-    fetch(`/api/settings?t=${Date.now()}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.settings) {
-          if (data.settings.pharmacy_name) setPharmacyName(data.settings.pharmacy_name);
-          if (data.settings.upi_id) setUpiId(data.settings.upi_id);
-        }
-      })
-      .catch(() => {});
+    fetchPurchases();
+  }, [fetchPurchases]);
+
+  // Load cached pharmacy settings (avoids redundant network requests)
+  useEffect(() => {
+    getCachedSettings().then((settings) => {
+      if (settings) {
+        if (settings.pharmacy_name) setPharmacyName(settings.pharmacy_name);
+        if (settings.upi_id) setUpiId(settings.upi_id);
+      }
+    });
   }, []);
 
   const [sendingMap, setSendingMap] = useState<Record<string, boolean>>({});
@@ -309,11 +331,27 @@ export default function DashboardPage() {
   };
 
 
-  const sortedPurchases = [...purchases].sort((a, b) => {
-    const timeA = new Date(a.purchase_date).getTime();
-    const timeB = new Date(b.purchase_date).getTime();
-    return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
-  });
+  const sortedPurchases = useMemo(() => {
+    return [...purchases].sort((a, b) => {
+      const timeA = new Date(a.purchase_date).getTime();
+      const timeB = new Date(b.purchase_date).getTime();
+      return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
+    });
+  }, [purchases, sortOrder]);
+
+  // Group pending bill counts per customer so multi-bill payment button shows automatically
+  const pendingBillsByCustomer = useMemo(() => {
+    const map = new Map<string, Purchase[]>();
+    for (const p of purchases) {
+      if (!p.customer_id) continue;
+      if (p.payment_status === 'PENDING' || p.payment_status === 'PARTIAL') {
+        const list = map.get(p.customer_id) || [];
+        list.push(p);
+        map.set(p.customer_id, list);
+      }
+    }
+    return map;
+  }, [purchases]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -658,6 +696,24 @@ export default function DashboardPage() {
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   <span>Pay</span>
                                 </button>
+                                {(pendingBillsByCustomer.get(purchase.customer_id)?.length || 0) > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const custBills = pendingBillsByCustomer.get(purchase.customer_id) || [];
+                                      setBulkModalCustomer({
+                                        customerId: purchase.customer_id,
+                                        customerName: purchase.customer?.name || 'Customer',
+                                        whatsappNumber: purchase.customer?.whatsapp_number || '',
+                                        bills: custBills,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 bg-[#E67E22]/10 hover:bg-[#E67E22]/20 text-[#b85a08] border border-[#E67E22]/40 rounded-lg text-[11px] font-bold transition-all"
+                                    title="Pay multiple pending bills for this customer together"
+                                  >
+                                    <span>All ({pendingBillsByCustomer.get(purchase.customer_id)?.length})</span>
+                                  </button>
+                                )}
                               </>
                             ) : (
                               <>
@@ -854,6 +910,26 @@ export default function DashboardPage() {
           isProcessing={isProcessingPayment}
           errorMessage={paymentModalError}
           onShowReceipt={(rcp) => setActiveReceipt(rcp)}
+        />
+      )}
+
+      {/* Multi-Bill Payment Modal from Dashboard */}
+      {bulkModalCustomer && (
+        <BulkPaymentModal
+          isOpen={Boolean(bulkModalCustomer)}
+          onClose={() => setBulkModalCustomer(null)}
+          customerId={bulkModalCustomer.customerId}
+          customerName={bulkModalCustomer.customerName}
+          whatsappNumber={bulkModalCustomer.whatsappNumber}
+          bills={bulkModalCustomer.bills}
+          pharmacyName={pharmacyName}
+          upiId={upiId}
+          onSuccess={async (rcp) => {
+            setBulkModalCustomer(null);
+            await fetchData();
+            showToast('success', 'Multi-bill payment recorded successfully!');
+            if (rcp) setActiveReceipt(rcp);
+          }}
         />
       )}
 

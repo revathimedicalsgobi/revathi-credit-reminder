@@ -57,6 +57,14 @@ export interface WhatsAppReceiptShareData {
   pharmacyName?: string;
   upiId?: string | null;
   notes?: string | null;
+  isMultiBill?: boolean;
+  billAllocations?: Array<{
+    bill_number: string;
+    paid_now: number;
+    remaining_balance: number;
+    payment_status: string;
+  }>;
+  totalOutstandingBalance?: number;
 }
 
 /**
@@ -69,10 +77,49 @@ export function buildWhatsAppPaymentReceiptText(data: WhatsAppReceiptShareData):
   const remainingStr = formatINR(data.remainingBalance);
   const totalBillStr = formatINR(data.totalBillAmount);
   const dateStr = formatShortDate(data.receiptDate);
-  const billLine = data.billNumber ? `\n• 🧾 *Bill / Invoice No:* *${data.billNumber}*` : '';
   const notesLine = data.notes ? `\n• 📝 *Notes:* ${data.notes}` : '';
   const upiLine = data.upiId ? `\n💳 *UPI ID:* \`${data.upiId}\`` : '';
 
+  if (data.isMultiBill && data.billAllocations && data.billAllocations.length > 0) {
+    const billsLines = data.billAllocations
+      .map((b, idx) => {
+        const statusTag = b.remaining_balance <= 0 ? '✅ PAID' : `⏳ Bal: ${formatINR(b.remaining_balance)}`;
+        return `  ${idx + 1}. *${b.bill_number}*: Paid ${formatINR(b.paid_now)} (${statusTag})`;
+      })
+      .join('\n');
+
+    const totalOut = data.totalOutstandingBalance !== undefined ? data.totalOutstandingBalance : data.remainingBalance;
+    const settlementStatus = totalOut <= 0
+      ? '✨ *ACCOUNT STATUS: ALL DUES CLEARED (₹0)*'
+      : `🔴 *TOTAL ACCOUNT BALANCE DUE: ${formatINR(totalOut)}*`;
+
+    return `━━━━━━━━━━━━━━━━━━━━━━━
+🏥 *${pharmacy.toUpperCase()}*
+🧾 *OFFICIAL PAYMENT RECEIPT*
+━━━━━━━━━━━━━━━━━━━━━━━
+
+Hello *${customerGreeting}*,
+
+We have received your consolidated payment against *${data.billAllocations.length} bills*:
+
+📄 *Receipt No:* *${data.receiptNumber}*
+📅 *Payment Date:* ${dateStr}
+💵 *Total Amount Received:* *${amountStr}*
+💳 *Payment Mode:* *${data.paymentMode || 'CASH'}*${notesLine}
+
+───────────────────────
+📋 *Bill-Wise Settlement:*
+${billsLines}
+───────────────────────
+• *Selected Bills Total:* ${totalBillStr}
+• 💵 *Paid Now:* *${amountStr}*
+• ${settlementStatus}
+───────────────────────${upiLine}
+
+Thank you for your payment and for choosing *${pharmacy}*! 🙏`;
+  }
+
+  const billLine = data.billNumber ? `\n• 🧾 *Bill / Invoice No:* *${data.billNumber}*` : '';
   const settlementStatus = data.remainingBalance <= 0
     ? '✨ *BILL STATUS: FULLY SETTLED (PAID)*'
     : `⏳ *REMAINING BALANCE DUE: ${remainingStr}*`;

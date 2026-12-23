@@ -30,6 +30,8 @@ import { PaymentStatusBadge } from '@/components/StatusBadge';
 import { PaymentReceivedModal } from '@/components/PaymentReceivedModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
+import { BulkPaymentModal } from '@/components/BulkPaymentModal';
+import { getCachedSettings } from '@/lib/settings-cache';
 import {
   buildWhatsAppReminderText,
   buildWhatsAppCustomerStatementText,
@@ -113,6 +115,10 @@ export default function CustomerStatementDetailPage() {
   const [paymentModalError, setPaymentModalError] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptDetails | null>(null);
 
+  // Multi-bill selection & Bulk Payment Modal
+  const [selectedBillIds, setSelectedBillIds] = useState<string[]>([]);
+  const [showBulkPaymentModal, setShowBulkPaymentModal] = useState(false);
+
   // Delete modal state
   const [deleteTarget, setDeleteTarget] = useState<CustomerStatementData['purchases'][0] | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -167,15 +173,12 @@ export default function CustomerStatementDetailPage() {
   }, [fetchCustomerStatement]);
 
   useEffect(() => {
-    fetch(`/api/settings?t=${Date.now()}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.settings) {
-          if (data.settings.pharmacy_name) setPharmacyName(data.settings.pharmacy_name);
-          if (data.settings.upi_id) setUpiId(data.settings.upi_id);
-        }
-      })
-      .catch((e) => console.error(e));
+    getCachedSettings().then((settings) => {
+      if (settings) {
+        if (settings.pharmacy_name) setPharmacyName(settings.pharmacy_name);
+        if (settings.upi_id) setUpiId(settings.upi_id);
+      }
+    });
   }, []);
 
   const handleUpdateCustomer = async (e: React.FormEvent) => {
@@ -413,6 +416,35 @@ export default function CustomerStatementDetailPage() {
 
   const hasOutstanding = statement.summary.outstanding_balance > 0;
 
+  const pendingBillIds = statement.purchases
+    .filter((p) => (p.payment_status === 'PENDING' || p.payment_status === 'PARTIAL') && Number(p.balance_due ?? p.amount_payable) > 0)
+    .map((p) => p.id);
+
+  const visiblePendingIds = filteredPurchases
+    .filter((p) => (p.payment_status === 'PENDING' || p.payment_status === 'PARTIAL') && Number(p.balance_due ?? p.amount_payable) > 0)
+    .map((p) => p.id);
+
+  const allVisiblePendingSelected =
+    visiblePendingIds.length > 0 && visiblePendingIds.every((id) => selectedBillIds.includes(id));
+
+  const toggleBillSelection = (id: string) => {
+    setSelectedBillIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllPending = () => {
+    if (allVisiblePendingSelected) {
+      setSelectedBillIds((prev) => prev.filter((id) => !visiblePendingIds.includes(id)));
+    } else {
+      setSelectedBillIds((prev) => Array.from(new Set([...prev, ...visiblePendingIds])));
+    }
+  };
+
+  const selectedPendingTotal = statement.purchases
+    .filter((p) => selectedBillIds.includes(p.id))
+    .reduce((sum, p) => sum + Number(p.balance_due !== undefined ? p.balance_due : p.amount_payable), 0);
+
   const handleExportCSV = () => {
     if (!statement) return;
     const rows = [
@@ -440,7 +472,25 @@ export default function CustomerStatementDetailPage() {
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
+    <div className="space-y-8 animate-in fade-in duration-300 pb-20">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          className={`fixed top-20 right-4 z-50 p-3.5 rounded-2xl shadow-xl border text-xs font-bold flex items-center gap-2 no-print animate-in slide-in-from-top-3 duration-200 ${
+            toastMessage.type === 'success'
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+              : 'bg-rose-50 text-rose-900 border-rose-300'
+          }`}
+        >
+          {toastMessage.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+          )}
+          <span>{toastMessage.text}</span>
+        </div>
+      )}
+
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div className="flex items-center gap-3">
@@ -505,6 +555,23 @@ export default function CustomerStatementDetailPage() {
             <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
             <span>WhatsApp Statement</span>
           </button>
+
+          {hasOutstanding && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedBillIds.length === 0) {
+                  setSelectedBillIds(pendingBillIds);
+                }
+                setShowBulkPaymentModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#007A33] hover:bg-[#006128] active:bg-[#004e20] rounded-xl shadow-md shadow-emerald-700/25 transition-all"
+              title="Select multiple pending bills and record payment together"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Multi-Bill Payment{selectedBillIds.length > 0 ? ` (${selectedBillIds.length})` : ''}</span>
+            </button>
+          )}
 
           <Link
             href={`/purchases/new?customerId=${statement.customer.id}&name=${encodeURIComponent(statement.customer.name)}&phone=${encodeURIComponent(statement.customer.whatsapp_number)}`}
@@ -651,7 +718,18 @@ export default function CustomerStatementDetailPage() {
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
                   <tr>
-                    <th className="py-3.5 px-6">Bill Date</th>
+                    <th className="py-3.5 pl-4 pr-2 w-10 no-print">
+                      {visiblePendingIds.length > 0 && (
+                        <input
+                          type="checkbox"
+                          checked={allVisiblePendingSelected}
+                          onChange={toggleSelectAllPending}
+                          title="Select all pending bills for multi-bill payment"
+                          className="w-4 h-4 accent-[#007A33] rounded cursor-pointer"
+                        />
+                      )}
+                    </th>
+                    <th className="py-3.5 px-4">Bill Date</th>
                     <th className="py-3.5 px-4">Bill No</th>
                     <th className="py-3.5 px-4">Items Summary</th>
                     <th className="py-3.5 px-4">Gross Total</th>
@@ -670,8 +748,28 @@ export default function CustomerStatementDetailPage() {
                     const balDue = purchase.balance_due !== undefined ? purchase.balance_due : (isPending ? Number(purchase.amount_payable) : 0);
 
                     return (
-                      <tr key={purchase.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-4 px-6 text-xs text-slate-900 font-semibold whitespace-nowrap">
+                      <tr
+                        key={purchase.id}
+                        className={`transition-colors ${
+                          selectedBillIds.includes(purchase.id)
+                            ? 'bg-emerald-50/70'
+                            : 'hover:bg-slate-50/80'
+                        }`}
+                      >
+                        <td className="py-4 pl-4 pr-2 w-10 no-print">
+                          {isPending && balDue > 0 ? (
+                            <input
+                              type="checkbox"
+                              checked={selectedBillIds.includes(purchase.id)}
+                              onChange={() => toggleBillSelection(purchase.id)}
+                              className="w-4 h-4 accent-[#007A33] rounded cursor-pointer"
+                              title="Tick to include in multi-bill payment"
+                            />
+                          ) : (
+                            <span className="inline-block w-4 h-4 text-center text-emerald-500 text-xs">✓</span>
+                          )}
+                        </td>
+                        <td className="py-4 px-4 text-xs text-slate-900 font-semibold whitespace-nowrap">
                           {formatDisplayDate(purchase.purchase_date)}
                         </td>
                         <td className="py-4 px-4 font-mono font-bold text-xs text-slate-800 whitespace-nowrap">
@@ -833,14 +931,29 @@ export default function CustomerStatementDetailPage() {
                 const balDue = purchase.balance_due !== undefined ? purchase.balance_due : (isPending ? Number(purchase.amount_payable) : 0);
 
                 return (
-                  <div key={purchase.id} className="p-4 space-y-3 bg-white">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">
-                          {formatDisplayDate(purchase.purchase_date)}
-                        </div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          Bill ID: {purchase.id.slice(0, 8)}
+                  <div
+                    key={purchase.id}
+                    className={`p-4 space-y-3 transition-colors ${
+                      selectedBillIds.includes(purchase.id) ? 'bg-emerald-50/60' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        {isPending && balDue > 0 && (
+                          <input
+                            type="checkbox"
+                            checked={selectedBillIds.includes(purchase.id)}
+                            onChange={() => toggleBillSelection(purchase.id)}
+                            className="mt-0.5 w-4 h-4 accent-[#007A33] rounded cursor-pointer no-print"
+                          />
+                        )}
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            {formatDisplayDate(purchase.purchase_date)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`}
+                          </div>
                         </div>
                       </div>
                       <PaymentStatusBadge status={purchase.payment_status} />
@@ -1013,6 +1126,59 @@ export default function CustomerStatementDetailPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Sticky Multi-Bill Selection Action Bar */}
+      {selectedBillIds.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-xl bg-slate-900 text-white rounded-2xl px-4 py-3 shadow-2xl border border-slate-700 flex items-center justify-between gap-3 no-print animate-in slide-in-from-bottom-4 duration-200">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-emerald-400">
+              {selectedBillIds.length} {selectedBillIds.length === 1 ? 'Bill' : 'Bills'} Selected
+            </div>
+            <div className="text-sm font-black tracking-tight">
+              Total Due: {formatINR(selectedPendingTotal)}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setSelectedBillIds([])}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition-colors"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBulkPaymentModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#009944] hover:bg-[#007A33] text-white rounded-xl text-xs font-black shadow-lg transition-colors"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Pay Selected</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Multi-Bill Payment Modal */}
+      {showBulkPaymentModal && (
+        <BulkPaymentModal
+          isOpen={showBulkPaymentModal}
+          onClose={() => setShowBulkPaymentModal(false)}
+          customerId={statement.customer.id}
+          customerName={statement.customer.name}
+          whatsappNumber={statement.customer.whatsapp_number}
+          bills={statement.purchases}
+          initialSelectedIds={selectedBillIds}
+          pharmacyName={pharmacyName}
+          upiId={upiId}
+          onSuccess={async (rcp) => {
+            setShowBulkPaymentModal(false);
+            setSelectedBillIds([]);
+            await fetchCustomerStatement();
+            showToast('success', 'Multi-bill payment recorded successfully!');
+            if (rcp) setActiveReceipt(rcp);
+          }}
+        />
       )}
 
       {/* Payment Received Modal */}

@@ -15,45 +15,47 @@ export async function GET(
     const supabase = createAdminClient();
     const customerId = params.id;
 
-    // 1. Fetch customer profile
-    const { data: customer, error: custErr } = await supabase
-      .from('customers')
-      .select('*')
-      .eq('id', customerId)
-      .maybeSingle();
+    // 1. Fetch customer profile and all their purchases in parallel
+    const [custRes, purchRes] = await Promise.all([
+      supabase.from('customers').select('*').eq('id', customerId).maybeSingle(),
+      supabase
+        .from('purchases')
+        .select(`
+          *,
+          items:purchase_items(*),
+          audit_logs(*)
+        `)
+        .eq('customer_id', customerId)
+        .order('purchase_date', { ascending: false }),
+    ]);
 
-    if (custErr || !customer) {
+    const customer = custRes.data;
+    if (custRes.error || !customer) {
       return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
     }
 
-    // 2. Fetch all purchases with items, audit_logs, and reminder_logs
-    const { data: purchases, error: purchErr } = await supabase
-      .from('purchases')
-      .select(`
-        *,
-        items:purchase_items(*),
-        audit_logs(*),
-        reminder_logs(*)
-      `)
-      .eq('customer_id', customerId)
-      .order('purchase_date', { ascending: false });
-
-    if (purchErr) {
-      return NextResponse.json({ error: purchErr.message }, { status: 500 });
+    if (purchRes.error) {
+      return NextResponse.json({ error: purchRes.error.message }, { status: 500 });
     }
 
-    // 3. Fetch chronological list of all purchases to map continuous series numbers
-    const { data: allPurchasesRef } = await supabase
-      .from('purchases')
-      .select('id, created_at, purchase_date, bill_number')
-      .order('created_at', { ascending: true });
+    const purchases = purchRes.data || [];
 
-    const { data: allBillLogs } = await supabase
-      .from('audit_logs')
-      .select('id, purchase_id, new_status, notes')
-      .eq('new_status', 'BILL_NUMBER');
-
-    const billNumberMap = buildChronologicalBillNumberMap(allPurchasesRef || [], allBillLogs || []);
+    // 2. Only scan all purchases for chronological bill numbers if any bill lacks bill_number
+    const needsFallbackBillNumbers = purchases.some((p) => !p.bill_number || !String(p.bill_number).trim());
+    let billNumberMap = new Map<string, string>();
+    if (needsFallbackBillNumbers) {
+      const [allRefRes, allLogsRes] = await Promise.all([
+        supabase
+          .from('purchases')
+          .select('id, created_at, purchase_date, bill_number')
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('audit_logs')
+          .select('id, purchase_id, new_status, notes')
+          .eq('new_status', 'BILL_NUMBER'),
+      ]);
+      billNumberMap = buildChronologicalBillNumberMap(allRefRes.data || [], allLogsRes.data || []);
+    }
 
     // 4. Compute ledger statement aggregates with partial payments
     let totalGross = 0;

@@ -29,6 +29,7 @@ import { PaymentReceivedModal } from '@/components/PaymentReceivedModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { PaymentStatusBadge } from '@/components/StatusBadge';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
+import { getCachedSettings } from '@/lib/settings-cache';
 import {
   buildWhatsAppReminderText,
   buildWhatsAppThankYouText,
@@ -96,18 +97,15 @@ function PurchaseDetailContent() {
   const [paymentModalError, setPaymentModalError] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptDetails | null>(null);
 
-  // Fetch settings for branding
+  // Fetch cached settings for branding
   useEffect(() => {
-    fetch(`/api/settings?t=${Date.now()}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.settings) {
-          if (data.settings.pharmacy_name) setPharmacyName(data.settings.pharmacy_name);
-          if (data.settings.upi_id) setUpiId(data.settings.upi_id);
-          if (data.settings.payment_qr_url) setPaymentQrUrl(data.settings.payment_qr_url);
-        }
-      })
-      .catch((err) => console.error('Failed to load settings:', err));
+    getCachedSettings().then((settings) => {
+      if (settings) {
+        if (settings.pharmacy_name) setPharmacyName(settings.pharmacy_name);
+        if (settings.upi_id) setUpiId(settings.upi_id);
+        if (settings.payment_qr_url) setPaymentQrUrl(settings.payment_qr_url);
+      }
+    });
   }, []);
 
   const fetchPurchase = useCallback(async () => {

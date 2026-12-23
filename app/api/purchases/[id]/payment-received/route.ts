@@ -131,29 +131,31 @@ export async function POST(
       // ignore if table not migrated yet
     }
 
-    // 6. Fetch Pharmacy Settings
-    const { data: settings } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+    // 6. Fetch Pharmacy Settings & customer's other pending bills in parallel
+    const [settingsRes, otherPurchRes] = await Promise.all([
+      supabase.from('settings').select('*').limit(1).maybeSingle(),
+      purchase.customer_id
+        ? supabase
+            .from('purchases')
+            .select('id, amount_payable, payment_status, paid_amount, audit_logs(*)')
+            .eq('customer_id', purchase.customer_id)
+            .neq('id', purchaseId)
+            .neq('payment_status', 'PAID')
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const settings = settingsRes.data;
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
 
     // 7. Calculate customer's overall remaining balance across ALL pending bills
     let otherPendingBalance = 0;
     let otherPendingBillsCount = 0;
-    if (purchase.customer_id) {
-      const { data: otherPurchases } = await supabase
-        .from('purchases')
-        .select('id, amount_payable, payment_status, paid_amount, audit_logs(*)')
-        .eq('customer_id', purchase.customer_id)
-        .neq('id', purchaseId)
-        .neq('payment_status', 'PAID');
-
-      if (otherPurchases && otherPurchases.length > 0) {
-        for (const op of otherPurchases) {
-          const opEnriched = enrichPurchaseWithPayments(op as any, op.audit_logs || []);
-          if (opEnriched.balance_due && opEnriched.balance_due > 0) {
-            otherPendingBalance += opEnriched.balance_due;
-            otherPendingBillsCount++;
-          }
-        }
+    const otherPurchases = otherPurchRes.data || [];
+    for (const op of otherPurchases) {
+      const opEnriched = enrichPurchaseWithPayments(op as any, op.audit_logs || []);
+      if (opEnriched.balance_due && opEnriched.balance_due > 0) {
+        otherPendingBalance += opEnriched.balance_due;
+        otherPendingBillsCount++;
       }
     }
     otherPendingBalance = roundToTwoDecimals(otherPendingBalance);

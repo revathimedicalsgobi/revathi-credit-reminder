@@ -30,42 +30,97 @@ body {
 }
 
 /* ========================================================================= */
-/* DEDICATED PRINT STYLESHEET                                               */
-/* Ensures clean, crisp, colorful Purchase Summary receipts with 0 browser UI*/
+/* DEDICATED A5 PRINT STYLESHEET                                             */
+/* Prints crisp A5 Portrait bills & official payment receipts                */
 /* ========================================================================= */
 @media print {
-  /* Hide all non-printable UI elements */
+  @page {
+    size: A5 portrait;
+    margin: 6mm;
+  }
+
   nav,
   header,
   footer,
   aside,
   button,
   .no-print,
-  .print\\:hidden {
+  .print\:hidden {
     display: none !important;
   }
 
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
-  }
-
-  .print-container {
     width: 100% !important;
-    max-width: 750px !important;
-    margin: 0 auto !important;
-    padding: 24px !important;
-    box-shadow: none !important;
-    border: 1px solid #e2e8f0 !important;
-    border-radius: 12px !important;
-    page-break-inside: avoid;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  /* Force background colors to print */
+  main {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-container,
+  .a5-bill-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  /* When printing ReceiptModal, show ONLY the receipt paper cleanly */
+  body.printing-receipt-modal main,
+  body.printing-receipt-modal header,
+  body.printing-receipt-modal footer {
+    display: none !important;
+  }
+
+  body.printing-receipt-modal .receipt-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  body.printing-receipt-modal .receipt-modal-shell {
+    max-width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-receipt-modal .receipt-scroll-area {
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  body.printing-receipt-modal #printable-official-receipt {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+  }
+
+  /* Ensure colors & logo print accurately */
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;

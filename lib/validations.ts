@@ -67,6 +67,21 @@ export const RecordPaymentSchema = z.object({
   notes: z.string().trim().max(500).optional().nullable(),
 });
 
+export const BulkPaymentSchema = z.object({
+  customer_id: z.string().min(1, 'Customer ID is required'),
+  bills: z
+    .array(
+      z.object({
+        purchase_id: z.string().min(1, 'Purchase ID is required'),
+        amount: z.number().gt(0, 'Amount must be greater than 0'),
+      })
+    )
+    .min(1, 'Please select at least one bill'),
+  payment_mode: z.enum(['CASH', 'UPI', 'GPAY', 'PHONEPE', 'PAYTM', 'CARD', 'NETBANKING', 'OTHER']).optional().default('CASH'),
+  notes: z.string().trim().max(500).optional().nullable(),
+  send_whatsapp: z.boolean().optional().default(false),
+});
+
 export const PharmacySettingsSchema = z.object({
   pharmacy_name: z.string().min(1, 'Pharmacy name is required').trim(),
   display_name: z.string().min(1, 'Display name is required').trim(),

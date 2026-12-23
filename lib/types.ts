@@ -118,6 +118,17 @@ export interface UpdatePurchaseInput {
   send_whatsapp?: boolean;
 }
 
+export interface ReceiptBillAllocation {
+  purchase_id: string;
+  bill_number: string;
+  purchase_date?: string;
+  bill_amount: number;
+  previous_paid: number;
+  paid_now: number;
+  remaining_balance: number;
+  payment_status: PaymentStatus;
+}
+
 export interface ReceiptDetails {
   receipt_number: string;
   receipt_date: string;
@@ -133,6 +144,9 @@ export interface ReceiptDetails {
   remaining_balance: number;
   pharmacy_name: string;
   notes?: string | null;
+  is_multi_bill?: boolean;
+  bill_allocations?: ReceiptBillAllocation[];
+  total_outstanding_balance?: number;
 }
 
 export interface CustomerReportItem {

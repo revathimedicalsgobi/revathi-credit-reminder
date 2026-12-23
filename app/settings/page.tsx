@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { PharmacySettings } from '@/lib/types';
 import { WhatsAppProviderStatus } from '@/lib/whatsapp/types';
+import { invalidateSettingsCache } from '@/lib/settings-cache';
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<PharmacySettings>({
@@ -82,6 +83,7 @@ export default function SettingsPage() {
         throw new Error(data?.error || 'Failed to save settings.');
       }
 
+      invalidateSettingsCache(data?.settings || null);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: unknown) {

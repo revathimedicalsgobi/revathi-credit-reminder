@@ -24,32 +24,31 @@ export async function GET(request: NextRequest) {
     const endDateParam = searchParams.get('endDate');
     const searchParam = searchParams.get('search')?.toLowerCase().trim() || '';
 
-    // 1. Fetch all purchases with customer, items, and audit logs
-    const { data: rawPurchases, error: purchErr } = await supabase
-      .from('purchases')
-      .select(`
-        *,
-        customer:customers(*),
-        items:purchase_items(*),
-        audit_logs(*)
-      `)
-      .order('purchase_date', { ascending: false });
+    // Run all 3 independent report queries in parallel for faster loading
+    const [purchRes, custRes, billLogsRes] = await Promise.all([
+      supabase
+        .from('purchases')
+        .select(`
+          *,
+          customer:customers(*),
+          items:purchase_items(*),
+          audit_logs(*)
+        `)
+        .order('purchase_date', { ascending: false }),
+      supabase.from('customers').select('*').order('name', { ascending: true }),
+      supabase
+        .from('audit_logs')
+        .select('id, purchase_id, new_status, notes')
+        .eq('new_status', 'BILL_NUMBER'),
+    ]);
 
-    if (purchErr) {
-      return NextResponse.json({ error: purchErr.message }, { status: 500 });
+    if (purchRes.error) {
+      return NextResponse.json({ error: purchRes.error.message }, { status: 500 });
     }
 
-    // 2. Fetch all customers
-    const { data: rawCustomers } = await supabase
-      .from('customers')
-      .select('*')
-      .order('name', { ascending: true });
-
-    // 3. Build chronological bill map for continuous ascending series (BILL-0001, BILL-0002)
-    const { data: allBillLogs } = await supabase
-      .from('audit_logs')
-      .select('id, purchase_id, new_status, notes')
-      .eq('new_status', 'BILL_NUMBER');
+    const rawPurchases = purchRes.data;
+    const rawCustomers = custRes.data;
+    const allBillLogs = billLogsRes.data;
 
     const billMap = buildChronologicalBillNumberMap(rawPurchases || [], allBillLogs || []);
 

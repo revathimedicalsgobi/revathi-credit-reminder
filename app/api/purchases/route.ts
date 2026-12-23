@@ -19,16 +19,16 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status');
     const search = searchParams.get('search')?.trim();
-    const limit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10) || 50, 200);
+    const includeItems = searchParams.get('includeItems') === 'true';
+
+    const selectFields = includeItems
+      ? `*, customer:customers(*), items:purchase_items(*), audit_logs(*)`
+      : `*, customer:customers(id, name, whatsapp_number), audit_logs(id, purchase_id, previous_status, new_status, notes, changed_at)`;
 
     let query = supabase
       .from('purchases')
-      .select(`
-        *,
-        customer:customers(*),
-        items:purchase_items(*),
-        audit_logs(*)
-      `)
+      .select(selectFields)
       .order('purchase_date', { ascending: false })
       .limit(limit);
 
@@ -44,23 +44,29 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // 1. Fetch chronological list of all purchases to map continuous series numbers (BILL-0001 ... BILL-0048)
-    const { data: allPurchasesRef } = await supabase
-      .from('purchases')
-      .select('id, created_at, purchase_date, bill_number')
-      .order('created_at', { ascending: true });
+    const purchaseList = (purchases || []) as any[];
 
-    const { data: allBillLogs } = await supabase
-      .from('audit_logs')
-      .select('id, purchase_id, new_status, notes')
-      .eq('new_status', 'BILL_NUMBER');
-
-    const billNumberMap = buildChronologicalBillNumberMap(allPurchasesRef || [], allBillLogs || []);
+    // Only scan all purchases for chronological bill numbers when at least one row lacks bill_number
+    const needsFallbackBillNumbers = purchaseList.some((p) => !p.bill_number || !String(p.bill_number).trim());
+    let billNumberMap = new Map<string, string>();
+    if (needsFallbackBillNumbers) {
+      const [allPurchasesRefRes, allBillLogsRes] = await Promise.all([
+        supabase
+          .from('purchases')
+          .select('id, created_at, purchase_date, bill_number')
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('audit_logs')
+          .select('id, purchase_id, new_status, notes')
+          .eq('new_status', 'BILL_NUMBER'),
+      ]);
+      billNumberMap = buildChronologicalBillNumberMap(allPurchasesRefRes.data || [], allBillLogsRes.data || []);
+    }
 
     // Enrich with computed partial payments and chronological series bill number
-    const enrichedPurchases = (purchases || []).map((p) => {
-      const assignedBillNo = billNumberMap.get(p.id);
-      return enrichPurchaseWithPayments(p as any, p.audit_logs || [], assignedBillNo);
+    const enrichedPurchases = purchaseList.map((p) => {
+      const assignedBillNo = billNumberMap.get(p.id) || p.bill_number;
+      return enrichPurchaseWithPayments(p, p.audit_logs || [], assignedBillNo);
     });
 
     let filtered = enrichedPurchases;
