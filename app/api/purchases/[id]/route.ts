@@ -308,7 +308,7 @@ export async function PUT(
     let whatsappResult = null;
     if (send_whatsapp) {
       try {
-        const { data: settings } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+        const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle();
         const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
         const upiId = settings?.upi_id || null;
         const paymentQrUrl = settings?.payment_qr_url || null;

@@ -28,10 +28,10 @@ async function handleDailyReminders(request: NextRequest) {
 
     const supabase = createAdminClient();
 
-    const { data: settings } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle();
     const remindersEnabled = settings?.reminders_enabled ?? true;
     const maxReminderDays = settings?.max_reminder_days ?? 30;
-    const pharmacyName = settings?.pharmacy_name || 'HealthPlus Pharmacy';
+    const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals and Distributors';
     const upiId = settings?.upi_id || null;
     const paymentQrUrl = settings?.payment_qr_url || null;
 

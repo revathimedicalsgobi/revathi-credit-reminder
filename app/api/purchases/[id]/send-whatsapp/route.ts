@@ -24,8 +24,8 @@ export async function POST(
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
     }
 
-    const { data: settings } = await supabase.from('settings').select('*').limit(1).maybeSingle();
-    const pharmacyName = settings?.pharmacy_name || 'HealthPlus Pharmacy';
+    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle();
+    const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals and Distributors';
     const upiId = settings?.upi_id || null;
     const paymentQrUrl = settings?.payment_qr_url || null;
 

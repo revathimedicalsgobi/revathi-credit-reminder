@@ -19,7 +19,7 @@ export async function POST(
 
     // Fetch Pharmacy Settings for branding
     const supabase = createAdminClient();
-    const { data: settings } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle();
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
 
     let whatsappResult = null;

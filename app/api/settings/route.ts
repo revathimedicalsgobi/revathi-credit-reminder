@@ -13,6 +13,7 @@ export async function GET() {
     const { data: settings, error } = await supabase
       .from('settings')
       .select('*')
+      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
       .limit(1)
       .maybeSingle();
 
@@ -74,8 +75,13 @@ export async function POST(request: NextRequest) {
       reminder_frequency,
     } = validationResult.data;
 
-    // Check if a row already exists in settings
-    const { data: existing } = await supabase.from('settings').select('id').limit(1).maybeSingle();
+    // Check if a real pharmacy settings row already exists (exclude internal STOCK_REQUESTS_STORE row)
+    const { data: existing } = await supabase
+      .from('settings')
+      .select('id')
+      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
+      .limit(1)
+      .maybeSingle();
 
     let updated;
     if (existing?.id) {

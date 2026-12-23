@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
         .select('*, audit_logs(*)')
         .eq('customer_id', customer_id)
         .order('purchase_date', { ascending: true }),
-      supabase.from('settings').select('*').limit(1).maybeSingle(),
+      supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle(),
     ]);
 
     const customer = customerRes.data;

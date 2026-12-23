@@ -133,7 +133,7 @@ export async function POST(
 
     // 6. Fetch Pharmacy Settings & customer's other pending bills in parallel
     const [settingsRes, otherPurchRes] = await Promise.all([
-      supabase.from('settings').select('*').limit(1).maybeSingle(),
+      supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle(),
       purchase.customer_id
         ? supabase
             .from('purchases')
