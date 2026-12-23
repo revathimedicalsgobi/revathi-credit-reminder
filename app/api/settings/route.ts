@@ -13,7 +13,7 @@ export async function GET() {
     const { data: settings, error } = await supabase
       .from('settings')
       .select('*')
-      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
+      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
       .limit(1)
       .maybeSingle();
 
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
     const { data: existing } = await supabase
       .from('settings')
       .select('id')
-      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
+      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
       .limit(1)
       .maybeSingle();
 

@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: revathi-whatsapp-bot
+    runtime: node
+    plan: free
+    rootDir: whatsapp-bot
+    buildCommand: npm install --no-audit --no-fund
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_API_KEY
+        generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: MIN_DELAY_MS
+        value: "8000"
+      - key: MAX_DELAY_MS
+        value: "15000"
+      - key: MAX_DAILY_MESSAGES
+        value: "60"
+      - key: ENABLE_AUTO_REPLY
+        value: "true"
+      - key: SHOP_NAME
+        value: Revathi Medicals and Distributors

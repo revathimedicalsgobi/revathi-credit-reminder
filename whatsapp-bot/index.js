@@ -12,6 +12,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   jidNormalizedUser,
 } from '@whiskeysockets/baileys';
+import { useSupabaseAuthState } from './supabase-auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '.env') });
@@ -25,11 +26,16 @@ const ENABLE_AUTO_REPLY = String(process.env.ENABLE_AUTO_REPLY || 'true').toLowe
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 const AUTO_REPLY_COOLDOWN_MS = Math.max(15000, Number(process.env.AUTO_REPLY_COOLDOWN_MS || 60000));
 const SHOP_NAME = process.env.SHOP_NAME || 'Revathi Medicals and Distributors';
+const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const USE_SUPABASE_AUTH = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 const AUTH_DIR = path.join(__dirname, 'auth_info');
 
-if (!fs.existsSync(AUTH_DIR)) {
+if (!USE_SUPABASE_AUTH && !fs.existsSync(AUTH_DIR)) {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
 }
+
+let activeAuthController = null;
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
@@ -280,7 +286,22 @@ async function startWhatsApp() {
   lastError = null;
 
   try {
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    let state;
+    let saveCreds;
+    if (USE_SUPABASE_AUTH) {
+      const sbAuth = await useSupabaseAuthState({
+        supabaseUrl: SUPABASE_URL,
+        serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+      });
+      state = sbAuth.state;
+      saveCreds = sbAuth.saveCreds;
+      activeAuthController = sbAuth;
+    } else {
+      const fileAuth = await useMultiFileAuthState(AUTH_DIR);
+      state = fileAuth.state;
+      saveCreds = fileAuth.saveCreds;
+      activeAuthController = null;
+    }
     let version;
     try {
       const latest = await fetchLatestBaileysVersion();
@@ -332,11 +353,15 @@ async function startWhatsApp() {
 
         if (isLoggedOut) {
           connectionState = 'logged_out';
-          lastError = 'Logged out from WhatsApp. Delete auth_info folder and restart to scan a new QR.';
-          console.warn('[LOGGED OUT] WhatsApp session ended. Clearing auth_info for fresh QR...');
+          lastError = 'Logged out from WhatsApp. Clearing session and generating fresh QR...';
+          console.warn('[LOGGED OUT] WhatsApp session ended. Clearing session for fresh QR...');
           try {
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-            fs.mkdirSync(AUTH_DIR, { recursive: true });
+            if (USE_SUPABASE_AUTH && activeAuthController?.clearSession) {
+              await activeAuthController.clearSession();
+            } else {
+              fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+              fs.mkdirSync(AUTH_DIR, { recursive: true });
+            }
           } catch {}
           reconnectTimer = setTimeout(startWhatsApp, 3000);
         } else {
@@ -443,7 +468,7 @@ function renderQrHtml() {
     </div>
 
     ${lastError ? `<p style="margin-top:12px;font-size:11px;color:#be123c;">${lastError}</p>` : ''}
-    <p class="note">Anti-ban delay: <strong>${MIN_DELAY_MS / 1000}s–${MAX_DELAY_MS / 1000}s</strong> between messages • Auto-reply: <strong>${ENABLE_AUTO_REPLY ? 'ON' : 'OFF'}</strong></p>
+    <p class="note">Anti-ban delay: <strong>${MIN_DELAY_MS / 1000}s–${MAX_DELAY_MS / 1000}s</strong> • Auto-reply: <strong>${ENABLE_AUTO_REPLY ? 'ON' : 'OFF'}</strong><br/>Session Storage: <strong>${USE_SUPABASE_AUTH ? 'Supabase Cloud (persistent)' : 'Local disk'}</strong></p>
   </div>
 </body>
 </html>`;
@@ -475,6 +500,7 @@ const server = http.createServer(async (req, res) => {
       sentToday: sentTodayCount,
       dailyLimit: MAX_DAILY_MESSAGES,
       autoReply: ENABLE_AUTO_REPLY,
+      storageMode: USE_SUPABASE_AUTH ? 'supabase' : 'local',
       error: lastError || undefined,
     });
     return;
@@ -512,15 +538,29 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { error: 'Not found' });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log('=====================================================');
   console.log(`  ${SHOP_NAME} — Free WhatsApp Bot`);
   console.log(`  QR Dashboard : http://localhost:${PORT}/qr`);
   console.log(`  API Endpoint : POST http://localhost:${PORT}/send`);
+  console.log(`  Auth Storage : ${USE_SUPABASE_AUTH ? 'Supabase Cloud (Persistent)' : 'Local auth_info/'}`);
   console.log(`  Safety Cap   : ${MAX_DAILY_MESSAGES} msgs/day, ${MIN_DELAY_MS / 1000}-${MAX_DELAY_MS / 1000}s delay`);
   console.log('=====================================================');
   if (!BOT_API_KEY) {
-    console.warn('[WARNING] BOT_API_KEY is empty! Set a secret key in .env before exposing via tunnel.');
+    console.warn('[WARNING] BOT_API_KEY is empty! Set a secret key in .env before exposing publicly.');
   }
   startWhatsApp();
 });
+
+async function gracefulShutdown(signal) {
+  console.log(`[${signal}] Flushing session state before exit...`);
+  try {
+    if (activeAuthController?.flush) {
+      await activeAuthController.flush();
+    }
+  } catch {}
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

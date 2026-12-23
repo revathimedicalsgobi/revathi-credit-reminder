@@ -239,7 +239,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Purchase items creation failed: ${itemsErr.message}` }, { status: 500 });
     }
 
-    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').limit(1).maybeSingle();
+    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle();
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
     const upiId = settings?.upi_id || null;
     const paymentQrUrl = settings?.payment_qr_url || null;

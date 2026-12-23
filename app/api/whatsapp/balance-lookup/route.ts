@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from('settings')
         .select('pharmacy_name, upi_id')
-        .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
+        .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
         .limit(1)
         .maybeSingle(),
     ]);
