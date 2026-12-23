@@ -145,15 +145,17 @@ export function buildChronologicalBillNumberMap(
 }
 
 /**
- * Generates a formal Receipt Number for a payment entry
+ * Generates a unique formal Receipt Number for a payment entry
  */
 export function generateReceiptNumber(purchaseId?: string, paymentSeq?: number): string {
   const now = new Date();
   const year = now.getFullYear().toString().slice(2);
   const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
   const idPart = purchaseId ? purchaseId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() : 'PAY';
-  const seqPadded = paymentSeq ? String(paymentSeq).padStart(3, '0') : String(Math.floor(100 + Math.random() * 900));
-  return `RCP-${year}${month}-${idPart}-${seqPadded}`;
+  const randPart = Math.floor(1000 + Math.random() * 9000);
+  const seqSuffix = paymentSeq ? `-${String(paymentSeq).padStart(2, '0')}` : '';
+  return `RCP-${year}${month}${day}-${idPart}${seqSuffix}-${randPart}`;
 }
 
 /**

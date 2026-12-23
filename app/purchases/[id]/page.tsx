@@ -30,6 +30,7 @@ import { ReceiptModal } from '@/components/ReceiptModal';
 import { PaymentStatusBadge } from '@/components/StatusBadge';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
 import { getCachedSettings } from '@/lib/settings-cache';
+import { fetchFullReceipt } from '@/lib/receipt-loader';
 import {
   buildWhatsAppReminderText,
   buildWhatsAppThankYouText,
@@ -666,23 +667,29 @@ function PurchaseDetailContent() {
                       <span>{formatDisplayDate(pay.paid_at)}</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveReceipt({
-                            receipt_number: pay.receipt_number || `RCP-${pay.id.slice(0, 4).toUpperCase()}`,
-                            receipt_date: pay.paid_at,
-                            purchase_id: purchase.id,
-                            bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
-                            customer_name: purchase.customer?.name || 'Customer',
-                            whatsapp_number: purchase.customer?.whatsapp_number || '',
-                            payment_mode: pay.payment_mode || 'CASH',
-                            amount_received: pay.amount,
-                            total_bill_amount: Number(purchase.amount_payable),
-                            previous_paid: Math.max(0, Number(purchase.amount_payable) - pay.amount),
-                            new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
-                            remaining_balance: Number(purchase.balance_due || 0),
-                            pharmacy_name: pharmacyName,
-                            notes: pay.notes,
+                        onClick={async () => {
+                          const fullReceipt = await fetchFullReceipt({
+                            receiptNumber: pay.receipt_number,
+                            purchaseId: purchase.id,
+                            paidAt: pay.paid_at,
+                            fallback: {
+                              receipt_number: pay.receipt_number || `RCP-${pay.id.slice(0, 4).toUpperCase()}`,
+                              receipt_date: pay.paid_at,
+                              purchase_id: purchase.id,
+                              bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
+                              customer_name: purchase.customer?.name || 'Customer',
+                              whatsapp_number: purchase.customer?.whatsapp_number || '',
+                              payment_mode: pay.payment_mode || 'CASH',
+                              amount_received: pay.amount,
+                              total_bill_amount: Number(purchase.amount_payable),
+                              previous_paid: Math.max(0, Number(purchase.amount_payable) - pay.amount),
+                              new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
+                              remaining_balance: Number(purchase.balance_due || 0),
+                              pharmacy_name: pharmacyName,
+                              notes: pay.notes,
+                            },
                           });
+                          setActiveReceipt(fullReceipt);
                         }}
                         className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-white hover:bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 transition-colors cursor-pointer"
                       >

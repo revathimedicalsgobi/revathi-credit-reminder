@@ -29,6 +29,7 @@ import { ReceiptModal } from '@/components/ReceiptModal';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
 import { BulkPaymentModal } from '@/components/BulkPaymentModal';
 import { getCachedSettings } from '@/lib/settings-cache';
+import { fetchFullReceipt } from '@/lib/receipt-loader';
 import { buildWhatsAppReminderText, buildWhatsAppThankYouText, getWhatsAppDirectUrl } from '@/lib/whatsapp-share';
 
 export default function DashboardPage() {
@@ -719,22 +720,33 @@ export default function DashboardPage() {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setActiveReceipt({
-                                      receipt_number: `RCP-${purchase.id.slice(0, 4).toUpperCase()}`,
-                                      receipt_date: purchase.payment_received_at || purchase.purchase_date,
-                                      purchase_id: purchase.id,
-                                      bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
-                                      customer_name: purchase.customer?.name || 'Customer',
-                                      whatsapp_number: purchase.customer?.whatsapp_number || '',
-                                      payment_mode: 'CASH',
-                                      amount_received: Number(purchase.paid_amount || purchase.amount_payable),
-                                      total_bill_amount: Number(purchase.amount_payable),
-                                      previous_paid: 0,
-                                      new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
-                                      remaining_balance: Number(purchase.balance_due || 0),
-                                      pharmacy_name: pharmacyName,
+                                  onClick={async () => {
+                                    const lastPay =
+                                      purchase.payments && purchase.payments.length > 0
+                                        ? purchase.payments[purchase.payments.length - 1]
+                                        : null;
+                                    const fullReceipt = await fetchFullReceipt({
+                                      receiptNumber: lastPay?.receipt_number,
+                                      purchaseId: purchase.id,
+                                      paidAt: lastPay?.paid_at,
+                                      fallback: {
+                                        receipt_number: lastPay?.receipt_number || `RCP-${purchase.id.slice(0, 4).toUpperCase()}`,
+                                        receipt_date: lastPay?.paid_at || purchase.payment_received_at || purchase.purchase_date,
+                                        purchase_id: purchase.id,
+                                        bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
+                                        customer_name: purchase.customer?.name || 'Customer',
+                                        whatsapp_number: purchase.customer?.whatsapp_number || '',
+                                        payment_mode: String(lastPay?.payment_mode || 'CASH'),
+                                        amount_received: Number(lastPay?.amount || purchase.paid_amount || purchase.amount_payable),
+                                        total_bill_amount: Number(purchase.amount_payable),
+                                        previous_paid: 0,
+                                        new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
+                                        remaining_balance: Number(purchase.balance_due || 0),
+                                        pharmacy_name: pharmacyName,
+                                        notes: lastPay?.notes || null,
+                                      },
                                     });
+                                    setActiveReceipt(fullReceipt);
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                                   title="View Printable Payment Receipt Slip"

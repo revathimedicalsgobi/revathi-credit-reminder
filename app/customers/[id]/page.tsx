@@ -32,6 +32,7 @@ import { ReceiptModal } from '@/components/ReceiptModal';
 import { DeleteBillModal } from '@/components/DeleteBillModal';
 import { BulkPaymentModal } from '@/components/BulkPaymentModal';
 import { getCachedSettings } from '@/lib/settings-cache';
+import { fetchFullReceipt } from '@/lib/receipt-loader';
 import {
   buildWhatsAppReminderText,
   buildWhatsAppCustomerStatementText,
@@ -66,6 +67,15 @@ interface CustomerStatementData {
       discount: number;
       gross_amount: number;
       net_amount: number;
+    }>;
+    payments?: Array<{
+      id: string;
+      purchase_id: string;
+      amount: number;
+      payment_mode?: string;
+      receipt_number?: string | null;
+      notes?: string | null;
+      paid_at: string;
     }>;
   }>;
   summary: {
@@ -444,6 +454,55 @@ export default function CustomerStatementDetailPage() {
   const selectedPendingTotal = statement.purchases
     .filter((p) => selectedBillIds.includes(p.id))
     .reduce((sum, p) => sum + Number(p.balance_due !== undefined ? p.balance_due : p.amount_payable), 0);
+
+  // Group all customer payments by receipt_number so multi-bill receipts show ONCE with every bill included
+  const consolidatedReceipts = (() => {
+    const groups = new Map<
+      string,
+      {
+        receipt_number: string;
+        paid_at: string;
+        payment_mode: string;
+        notes?: string | null;
+        total_amount: number;
+        bills: Array<{ purchase_id: string; bill_number: string; amount: number }>;
+      }
+    >();
+
+    for (const p of statement.purchases) {
+      const billNo = p.bill_number || `BILL-${p.id.slice(0, 4).toUpperCase()}`;
+      for (const pay of p.payments || []) {
+        const rcpNo = pay.receipt_number || `RCP-${p.id.slice(0, 4).toUpperCase()}`;
+        const existing = groups.get(rcpNo);
+        if (existing) {
+          existing.total_amount = Math.round((existing.total_amount + Number(pay.amount || 0)) * 100) / 100;
+          if (!existing.bills.some((b) => b.purchase_id === p.id)) {
+            existing.bills.push({
+              purchase_id: p.id,
+              bill_number: billNo,
+              amount: Number(pay.amount || 0),
+            });
+          }
+          if (new Date(pay.paid_at).getTime() > new Date(existing.paid_at).getTime()) {
+            existing.paid_at = pay.paid_at;
+          }
+        } else {
+          groups.set(rcpNo, {
+            receipt_number: rcpNo,
+            paid_at: pay.paid_at,
+            payment_mode: pay.payment_mode || 'CASH',
+            notes: pay.notes || null,
+            total_amount: Math.round(Number(pay.amount || 0) * 100) / 100,
+            bills: [{ purchase_id: p.id, bill_number: billNo, amount: Number(pay.amount || 0) }],
+          });
+        }
+      }
+    }
+
+    return Array.from(groups.values()).sort(
+      (a, b) => new Date(b.paid_at).getTime() - new Date(a.paid_at).getTime()
+    );
+  })();
 
   const handleExportCSV = () => {
     if (!statement) return;
@@ -879,22 +938,33 @@ export default function CustomerStatementDetailPage() {
                             ) : (
                               <>
                                 <button
-                                  onClick={() => {
-                                    setActiveReceipt({
-                                      receipt_number: `RCP-${purchase.id.slice(0, 4).toUpperCase()}`,
-                                      receipt_date: purchase.payment_received_at || purchase.purchase_date,
-                                      purchase_id: purchase.id,
-                                      bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
-                                      customer_name: statement.customer.name,
-                                      whatsapp_number: statement.customer.whatsapp_number,
-                                      payment_mode: 'CASH',
-                                      amount_received: Number(purchase.paid_amount || purchase.amount_payable),
-                                      total_bill_amount: Number(purchase.amount_payable),
-                                      previous_paid: 0,
-                                      new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
-                                      remaining_balance: Number(purchase.balance_due || 0),
-                                      pharmacy_name: pharmacyName,
+                                  onClick={async () => {
+                                    const lastPay =
+                                      purchase.payments && purchase.payments.length > 0
+                                        ? purchase.payments[purchase.payments.length - 1]
+                                        : null;
+                                    const fullReceipt = await fetchFullReceipt({
+                                      receiptNumber: lastPay?.receipt_number,
+                                      purchaseId: purchase.id,
+                                      paidAt: lastPay?.paid_at,
+                                      fallback: {
+                                        receipt_number: lastPay?.receipt_number || `RCP-${purchase.id.slice(0, 4).toUpperCase()}`,
+                                        receipt_date: lastPay?.paid_at || purchase.payment_received_at || purchase.purchase_date,
+                                        purchase_id: purchase.id,
+                                        bill_number: purchase.bill_number || `BILL-${purchase.id.slice(0, 4).toUpperCase()}`,
+                                        customer_name: statement.customer.name,
+                                        whatsapp_number: statement.customer.whatsapp_number,
+                                        payment_mode: lastPay?.payment_mode || 'CASH',
+                                        amount_received: Number(lastPay?.amount || purchase.paid_amount || purchase.amount_payable),
+                                        total_bill_amount: Number(purchase.amount_payable),
+                                        previous_paid: 0,
+                                        new_total_paid: Number(purchase.paid_amount || purchase.amount_payable),
+                                        remaining_balance: Number(purchase.balance_due || 0),
+                                        pharmacy_name: pharmacyName,
+                                        notes: lastPay?.notes || null,
+                                      },
                                     });
+                                    setActiveReceipt(fullReceipt);
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold"
                                   title="View Official Payment Receipt Slip"
@@ -1054,6 +1124,106 @@ export default function CustomerStatementDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Consolidated Payment Receipts History (Grouped by Receipt No) */}
+      {consolidatedReceipts.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden no-print">
+          <div className="p-4 sm:p-5 border-b border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-[#007A33]" />
+                <span>Payment Receipts History ({consolidatedReceipts.length})</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Multi-bill &amp; single-bill payments grouped by exact Receipt Number.
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
+                <tr>
+                  <th className="py-3 px-5">Receipt No</th>
+                  <th className="py-3 px-4">Date &amp; Time</th>
+                  <th className="py-3 px-4">Bills Covered</th>
+                  <th className="py-3 px-4">Mode</th>
+                  <th className="py-3 px-4 text-right">Total Received</th>
+                  <th className="py-3 px-5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {consolidatedReceipts.map((rcp) => (
+                  <tr key={rcp.receipt_number} className="hover:bg-emerald-50/40 transition-colors">
+                    <td className="py-3.5 px-5 font-mono font-black text-slate-900 whitespace-nowrap">
+                      {rcp.receipt_number}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                      {formatDisplayDate(rcp.paid_at)}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {rcp.bills.map((b) => (
+                          <span
+                            key={b.purchase_id}
+                            className="font-mono font-bold text-[10px] bg-slate-100 border border-slate-200 text-slate-800 px-2 py-0.5 rounded"
+                          >
+                            {b.bill_number} ({formatINR(b.amount)})
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-[#007A33] uppercase">
+                        {rcp.payment_mode}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono font-black text-sm text-[#007A33] whitespace-nowrap">
+                      {formatINR(rcp.total_amount)}
+                    </td>
+                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const fullReceipt = await fetchFullReceipt({
+                            receiptNumber: rcp.receipt_number,
+                            purchaseId: rcp.bills[0]?.purchase_id,
+                            paidAt: rcp.paid_at,
+                            fallback: {
+                              receipt_number: rcp.receipt_number,
+                              receipt_date: rcp.paid_at,
+                              purchase_id: rcp.bills[0]?.purchase_id || '',
+                              bill_number:
+                                rcp.bills.length === 1
+                                  ? rcp.bills[0].bill_number
+                                  : `${rcp.bills.length} Bills (${rcp.bills.map((b) => b.bill_number).join(', ')})`,
+                              customer_name: statement.customer.name,
+                              whatsapp_number: statement.customer.whatsapp_number,
+                              payment_mode: rcp.payment_mode,
+                              amount_received: rcp.total_amount,
+                              total_bill_amount: rcp.total_amount,
+                              previous_paid: 0,
+                              new_total_paid: rcp.total_amount,
+                              remaining_balance: 0,
+                              pharmacy_name: pharmacyName,
+                              notes: rcp.notes || null,
+                            },
+                          });
+                          setActiveReceipt(fullReceipt);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-[#007A33] border border-[#007A33]/30 rounded-lg text-xs font-bold transition-colors"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>View Receipt</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Edit Customer Modal */}
       {isEditModalOpen && (

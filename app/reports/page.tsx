@@ -39,6 +39,7 @@ import {
 import { PaymentStatusBadge } from '@/components/StatusBadge';
 import { PaymentReceivedModal } from '@/components/PaymentReceivedModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
+import { fetchFullReceipt } from '@/lib/receipt-loader';
 import { buildWhatsAppReminderText, getWhatsAppDirectUrl } from '@/lib/whatsapp-share';
 
 type ReportTab = 'customers' | 'bills' | 'payments' | 'aging' | 'products';
@@ -762,22 +763,26 @@ export default function ReportsAndStatementsPage() {
                                   </button>
                                 ) : (
                                   <button
-                                    onClick={() => {
-                                      setActiveReceipt({
-                                        receipt_number: `RCP-${bill.id.slice(0, 4).toUpperCase()}`,
-                                        receipt_date: bill.payment_received_at || bill.purchase_date,
-                                        purchase_id: bill.id,
-                                        bill_number: bill.bill_number,
-                                        customer_name: bill.customer_name,
-                                        whatsapp_number: bill.whatsapp_number,
-                                        payment_mode: 'CASH',
-                                        amount_received: bill.paid_amount || bill.amount_payable,
-                                        total_bill_amount: bill.amount_payable,
-                                        previous_paid: 0,
-                                        new_total_paid: bill.paid_amount || bill.amount_payable,
-                                        remaining_balance: 0,
-                                        pharmacy_name: pharmacyName,
+                                    onClick={async () => {
+                                      const fullReceipt = await fetchFullReceipt({
+                                        purchaseId: bill.id,
+                                        fallback: {
+                                          receipt_number: `RCP-${bill.id.slice(0, 4).toUpperCase()}`,
+                                          receipt_date: bill.payment_received_at || bill.purchase_date,
+                                          purchase_id: bill.id,
+                                          bill_number: bill.bill_number,
+                                          customer_name: bill.customer_name,
+                                          whatsapp_number: bill.whatsapp_number,
+                                          payment_mode: 'CASH',
+                                          amount_received: bill.paid_amount || bill.amount_payable,
+                                          total_bill_amount: bill.amount_payable,
+                                          previous_paid: 0,
+                                          new_total_paid: bill.paid_amount || bill.amount_payable,
+                                          remaining_balance: 0,
+                                          pharmacy_name: pharmacyName,
+                                        },
                                       });
+                                      setActiveReceipt(fullReceipt);
                                     }}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold cursor-pointer"
                                     title="View Payment Receipt"
@@ -858,23 +863,29 @@ export default function ReportsAndStatementsPage() {
                           <td className="py-4 px-6 text-right no-print whitespace-nowrap">
                             <button
                               type="button"
-                              onClick={() => {
-                                setActiveReceipt({
-                                  receipt_number: p.receipt_number,
-                                  receipt_date: p.paid_at,
-                                  purchase_id: p.purchase_id,
-                                  bill_number: p.bill_number,
-                                  customer_name: p.customer_name,
-                                  whatsapp_number: p.whatsapp_number,
-                                  payment_mode: p.payment_mode,
-                                  amount_received: p.amount,
-                                  total_bill_amount: p.amount,
-                                  previous_paid: 0,
-                                  new_total_paid: p.amount,
-                                  remaining_balance: 0,
-                                  pharmacy_name: pharmacyName,
-                                  notes: p.notes,
+                              onClick={async () => {
+                                const fullReceipt = await fetchFullReceipt({
+                                  receiptNumber: p.receipt_number,
+                                  purchaseId: p.purchase_id,
+                                  paidAt: p.paid_at,
+                                  fallback: {
+                                    receipt_number: p.receipt_number,
+                                    receipt_date: p.paid_at,
+                                    purchase_id: p.purchase_id,
+                                    bill_number: p.bill_number,
+                                    customer_name: p.customer_name,
+                                    whatsapp_number: p.whatsapp_number,
+                                    payment_mode: p.payment_mode,
+                                    amount_received: p.amount,
+                                    total_bill_amount: p.amount,
+                                    previous_paid: 0,
+                                    new_total_paid: p.amount,
+                                    remaining_balance: 0,
+                                    pharmacy_name: pharmacyName,
+                                    notes: p.notes,
+                                  },
                                 });
+                                setActiveReceipt(fullReceipt);
                               }}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition-all cursor-pointer"
                             >

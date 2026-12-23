@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     }
 
     const paymentTimestamp = new Date().toISOString();
-    const unifiedReceiptNumber = generateReceiptNumber(customer_id, requestedIds.length);
+    const unifiedReceiptNumber = generateReceiptNumber(customer_id);
     const pharmacyName = settingsRes.data?.pharmacy_name || 'Revathi Medicals & Distributors';
     const upiId = settingsRes.data?.upi_id || null;
 
