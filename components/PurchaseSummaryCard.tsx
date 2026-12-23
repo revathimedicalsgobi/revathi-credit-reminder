@@ -535,10 +535,18 @@ export function PurchaseSummaryCard({
           </div>
 
           <div className="text-center flex-shrink-0">
-            <div className="text-[9px] text-slate-400 font-semibold mb-6">
+            <div className="text-[9px] text-slate-400 font-semibold mb-0.5">
               For {pharmacyName}
             </div>
-            <div className="w-32 sm:w-36 border-b border-slate-500 mb-1" />
+            <div className="h-12 flex items-end justify-center mb-0.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/authorized-sign.png"
+                alt="Authorized Signature"
+                className="h-11 w-auto object-contain select-none"
+              />
+            </div>
+            <div className="w-32 sm:w-36 border-b border-slate-500 mb-1 mx-auto" />
             <span className="text-[9px] font-black text-slate-700 uppercase tracking-wider">
               Authorized Signatory
             </span>
