@@ -15,6 +15,7 @@ import { formatDisplayDate, formatShortDate, numberToIndianRupeeWords } from '@/
 import { ReceiptDetails } from '@/lib/types';
 import {
   downloadReceiptAsJpeg,
+  generateReceiptJpegDataUrl,
   copyReceiptImageToClipboard,
   buildWhatsAppPaymentReceiptText,
   getWhatsAppDirectUrl,
@@ -87,14 +88,10 @@ export function ReceiptModal({
     }
   };
 
-  const handleSendWhatsApp = async () => {
-    const phone = receipt.whatsapp_number;
-    if (!phone) {
-      showToast('No customer phone number available.');
-      return;
-    }
+  const [isSendingAutoBot, setIsSendingAutoBot] = useState(false);
 
-    const receiptText = buildWhatsAppPaymentReceiptText({
+  const buildReceiptMsg = (phone: string) =>
+    buildWhatsAppPaymentReceiptText({
       receiptNumber: receipt.receipt_number,
       receiptDate: receipt.receipt_date,
       billNumber: receipt.bill_number,
@@ -112,6 +109,62 @@ export function ReceiptModal({
       billAllocations: receipt.bill_allocations,
       totalOutstandingBalance: receipt.total_outstanding_balance,
     });
+
+  const handleAutoSendReceiptBot = async () => {
+    const phone = receipt.whatsapp_number;
+    if (!phone) {
+      showToast('No customer phone number available.');
+      return;
+    }
+
+    const receiptText = buildReceiptMsg(phone);
+    setIsSendingAutoBot(true);
+
+    try {
+      let imageDataUrl: string | undefined;
+      if (receiptRef.current) {
+        try {
+          imageDataUrl = await generateReceiptJpegDataUrl(receiptRef.current);
+        } catch (err) {
+          console.warn('Receipt image capture fallback to text:', err);
+        }
+      }
+
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: phone,
+          message: receiptText,
+          ...(imageDataUrl ? { image: imageDataUrl } : {}),
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(
+          imageDataUrl
+            ? `Receipt image + details sent automatically to ${receipt.customer_name}!`
+            : `Receipt sent automatically to ${receipt.customer_name}!`
+        );
+      } else {
+        showToast(`Bot error: ${data?.error || 'Could not send automatically. Try Copy + WhatsApp.'}`);
+      }
+    } catch {
+      showToast('Network error sending receipt automatically.');
+    } finally {
+      setIsSendingAutoBot(false);
+    }
+  };
+
+  const handleSendWhatsApp = async () => {
+    const phone = receipt.whatsapp_number;
+    if (!phone) {
+      showToast('No customer phone number available.');
+      return;
+    }
+
+    const receiptText = buildReceiptMsg(phone);
 
     const directUrl = getWhatsAppDirectUrl(phone, receiptText);
     setIsSendingWhatsApp(true);
@@ -591,10 +644,22 @@ export function ReceiptModal({
               type="button"
               onClick={handleSendWhatsApp}
               disabled={isSendingWhatsApp}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black text-white bg-[#007A33] hover:bg-[#006128] rounded-xl shadow-md transition-all"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-all"
+              title="Copies receipt image and opens WhatsApp Web"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-slate-500" />
+              <span>{isSendingWhatsApp ? 'Copying...' : 'Copy + Web'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAutoSendReceiptBot}
+              disabled={isSendingAutoBot}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black text-white bg-[#007A33] hover:bg-[#006128] rounded-xl shadow-md transition-all disabled:opacity-50"
+              title="Send receipt image + text automatically via free WhatsApp bot"
             >
               <MessageCircle className="w-4 h-4" />
-              <span>{isSendingWhatsApp ? 'Copying Image...' : 'WhatsApp Receipt'}</span>
+              <span>{isSendingAutoBot ? 'Sending Image...' : 'Auto Send (Image)'}</span>
             </button>
           </div>
         </div>

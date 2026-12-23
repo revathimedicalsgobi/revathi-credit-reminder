@@ -509,6 +509,24 @@ export function getWhatsAppDirectUrl(phone: string, text: string): string {
 }
 
 /**
+ * Renders a DOM element (bill or receipt card) as a crisp JPEG base64 data URI for automatic WhatsApp bot sending
+ */
+export async function generateReceiptJpegDataUrl(element: HTMLElement): Promise<string> {
+  return toJpeg(element, {
+    quality: 0.88,
+    pixelRatio: 2,
+    skipFonts: true,
+    backgroundColor: '#ffffff',
+    filter: (node) => {
+      if (node instanceof HTMLElement && (node.classList.contains('no-print') || node.tagName === 'BUTTON')) {
+        return false;
+      }
+      return true;
+    },
+  });
+}
+
+/**
  * Converts a DOM element (the bill summary card or receipt) into a JPEG file and downloads it
  */
 export async function downloadReceiptAsJpeg(element: HTMLElement, filename = 'Purchase_Summary.jpg'): Promise<string> {

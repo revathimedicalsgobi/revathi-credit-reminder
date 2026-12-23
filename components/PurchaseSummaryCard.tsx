@@ -11,6 +11,7 @@ import {
   buildWhatsAppSummaryText,
   getWhatsAppDirectUrl,
   downloadReceiptAsJpeg,
+  generateReceiptJpegDataUrl,
   copyReceiptImageToClipboard,
 } from '@/lib/whatsapp-share';
 
@@ -138,19 +139,37 @@ export function PurchaseSummaryCard({
     setIsSendingDirect(true);
 
     try {
+      const cardEl = document.getElementById(cardId);
+      let imageDataUrl: string | undefined;
+      if (cardEl) {
+        try {
+          imageDataUrl = await generateReceiptJpegDataUrl(cardEl);
+        } catch (imgErr) {
+          console.warn('Bill image capture fallback to text:', imgErr);
+        }
+      }
+
       const res = await fetch('/api/whatsapp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: phone, message: textMsg }),
+        body: JSON.stringify({
+          to: phone,
+          message: textMsg,
+          ...(imageDataUrl ? { image: imageDataUrl } : {}),
+        }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setToastMsg(`WhatsApp bill sent automatically to ${customerName || 'customer'}!`);
+        setToastMsg(
+          imageDataUrl
+            ? `Bill image + summary sent automatically to ${customerName || 'customer'}!`
+            : `WhatsApp bill sent automatically to ${customerName || 'customer'}!`
+        );
       } else {
         const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
         window.open(chatUrl, '_blank', 'noopener,noreferrer');
-        setToastMsg(`Gateway issue: ${data?.error || 'Opened in WhatsApp Web'}`);
+        setToastMsg(`Bot issue: ${data?.error || 'Opened in WhatsApp Web'}`);
       }
     } catch {
       const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
@@ -563,32 +582,32 @@ export function PurchaseSummaryCard({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={handleWhatsAppWebDirect}
-              disabled={isExporting}
+              onClick={handleSendAutomatedWhatsApp}
+              disabled={isSendingDirect}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#007A33] hover:bg-[#006128] text-white rounded-xl text-xs font-bold shadow-sm transition-all disabled:opacity-50"
-              title="Copies invoice image automatically and opens WhatsApp so you can paste"
+              title="Automatically send bill image + summary via your free WhatsApp bot"
             >
-              {isExporting ? (
+              {isSendingDirect ? (
                 <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <MessageCircle className="w-3.5 h-3.5" />
               )}
-              <span>{isExporting ? 'Copying Image...' : 'WhatsApp Send (Copy Image)'}</span>
+              <span>{isSendingDirect ? 'Sending Image...' : 'Auto Send (Image + Text)'}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleSendAutomatedWhatsApp}
-              disabled={isSendingDirect}
+              onClick={handleWhatsAppWebDirect}
+              disabled={isExporting}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-xs transition-all disabled:opacity-50"
-              title="Send text summary automatically via WhatsApp gateway"
+              title="Copies invoice image automatically and opens WhatsApp so you can paste"
             >
-              {isSendingDirect ? (
+              {isExporting ? (
                 <div className="w-3.5 h-3.5 border-2 border-emerald-600/30 border-t-emerald-600 rounded-full animate-spin" />
               ) : (
                 <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
               )}
-              <span>{isSendingDirect ? 'Sending...' : 'Auto Gateway'}</span>
+              <span>{isExporting ? 'Copying...' : 'Copy + WhatsApp Web'}</span>
             </button>
 
             <button

@@ -1,25 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
+import { sendWhatsAppGatewayMessage, sendWhatsAppGatewayImage } from '@/lib/whatsapp-gateway';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { to, message, instanceId, token } = body;
+    const { to, message, image, instanceId, token } = body;
 
-    if (!to || !message) {
+    if (!to || (!message && !image)) {
       return NextResponse.json(
-        { success: false, error: 'Recipient phone number (to) and message text are required' },
+        { success: false, error: 'Recipient phone number (to) and message or image are required' },
         { status: 400 }
       );
     }
 
-    const result = await sendWhatsAppGatewayMessage({
-      to,
-      body: message,
-      config: instanceId && token ? { instanceId, token } : undefined,
-    });
+    const config = instanceId && token ? { instanceId, token } : undefined;
+
+    const result = image
+      ? await sendWhatsAppGatewayImage({
+          to,
+          image,
+          caption: message || '',
+          config,
+        })
+      : await sendWhatsAppGatewayMessage({
+          to,
+          body: message,
+          config,
+        });
 
     if (!result.success) {
       return NextResponse.json(result, { status: 400 });
