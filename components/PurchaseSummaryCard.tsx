@@ -165,6 +165,11 @@ export function PurchaseSummaryCard({
   const handleWhatsAppWebDirect = async () => {
     const cardEl = document.getElementById(cardId);
     const phone = whatsappNumber || '';
+    if (!phone) {
+      setToastMsg('No WhatsApp number available for this customer');
+      setTimeout(() => setToastMsg(null), 4000);
+      return;
+    }
 
     const textMsg = buildWhatsAppSummaryText({
       customerName,
@@ -184,27 +189,41 @@ export function PurchaseSummaryCard({
       dateWisePendingBills,
     });
 
+    const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
+    let copied = false;
+
+    // 1. Copy invoice image to clipboard FIRST (preserves browser click gesture)
     if (cardEl) {
       try {
         setIsExporting(true);
-        const safeName = (customerName || 'Customer').replace(/[^a-zA-Z0-9]/g, '_');
-        await downloadReceiptAsJpeg(cardEl, `Bill_${safeName}.jpg`);
-        const copied = await copyReceiptImageToClipboard(cardEl);
+        copied = await copyReceiptImageToClipboard(cardEl);
         if (copied) {
           setCopiedSuccess(true);
-          setTimeout(() => setCopiedSuccess(false), 5000);
+          setTimeout(() => setCopiedSuccess(false), 7000);
+        } else {
+          // Fallback: download JPEG if browser blocks image clipboard
+          const safeName = (customerName || 'Customer').replace(/[^a-zA-Z0-9]/g, '_');
+          await downloadReceiptAsJpeg(cardEl, `Bill_${billNumber || safeName}.jpg`);
         }
       } catch (e) {
-        console.warn('Image capture notice:', e);
+        console.warn('Image copy notice:', e);
       } finally {
         setIsExporting(false);
       }
     }
 
-    const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
-    window.open(chatUrl, '_blank', 'noopener,noreferrer');
-    setToastMsg('WhatsApp opened! Bill JPEG downloaded. Press Ctrl+V in WhatsApp to paste image.');
-    setTimeout(() => setToastMsg(null), 6000);
+    // 2. Redirect / open WhatsApp chat ready to paste image
+    const opened = window.open(chatUrl, '_blank', 'noopener,noreferrer');
+    if (!opened) {
+      window.location.href = chatUrl;
+    }
+
+    setToastMsg(
+      copied
+        ? 'Invoice image copied! Press Ctrl+V (Paste) in WhatsApp.'
+        : 'WhatsApp opened! Invoice image downloaded (clipboard blocked by browser).'
+    );
+    setTimeout(() => setToastMsg(null), 7000);
   };
 
   const totalQty = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
@@ -536,26 +555,32 @@ export function PurchaseSummaryCard({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={handleSendAutomatedWhatsApp}
-              disabled={isSendingDirect}
+              onClick={handleWhatsAppWebDirect}
+              disabled={isExporting}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#007A33] hover:bg-[#006128] text-white rounded-xl text-xs font-bold shadow-sm transition-all disabled:opacity-50"
+              title="Copies invoice image automatically and opens WhatsApp so you can paste"
             >
-              {isSendingDirect ? (
+              {isExporting ? (
                 <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <MessageCircle className="w-3.5 h-3.5" />
               )}
-              <span>{isSendingDirect ? 'Sending...' : 'Send on WhatsApp (Auto)'}</span>
+              <span>{isExporting ? 'Copying Image...' : 'WhatsApp Send (Copy Image)'}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleWhatsAppWebDirect}
-              disabled={isExporting}
+              onClick={handleSendAutomatedWhatsApp}
+              disabled={isSendingDirect}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-xs transition-all disabled:opacity-50"
+              title="Send text summary automatically via WhatsApp gateway"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
-              <span>WhatsApp Web</span>
+              {isSendingDirect ? (
+                <div className="w-3.5 h-3.5 border-2 border-emerald-600/30 border-t-emerald-600 rounded-full animate-spin" />
+              ) : (
+                <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+              )}
+              <span>{isSendingDirect ? 'Sending...' : 'Auto Gateway'}</span>
             </button>
 
             <button

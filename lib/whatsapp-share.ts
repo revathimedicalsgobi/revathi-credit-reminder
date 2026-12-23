@@ -509,16 +509,16 @@ export function getWhatsAppDirectUrl(phone: string, text: string): string {
 }
 
 /**
- * Converts a DOM element (the bill summary card) into a JPEG blob / file and downloads it
+ * Converts a DOM element (the bill summary card or receipt) into a JPEG file and downloads it
  */
 export async function downloadReceiptAsJpeg(element: HTMLElement, filename = 'Purchase_Summary.jpg'): Promise<string> {
   try {
     const dataUrl = await toJpeg(element, {
       quality: 0.95,
       pixelRatio: 2,
+      skipFonts: true,
       backgroundColor: '#ffffff',
       filter: (node) => {
-        // Exclude elements with 'no-print' class or buttons from image
         if (node instanceof HTMLElement && (node.classList.contains('no-print') || node.tagName === 'BUTTON')) {
           return false;
         }
@@ -541,37 +541,54 @@ export async function downloadReceiptAsJpeg(element: HTMLElement, filename = 'Pu
 }
 
 /**
- * Copies the receipt image directly to the system clipboard so user can paste (Ctrl+V) into WhatsApp
+ * Copies the invoice/receipt image directly to the system clipboard so user can paste (Ctrl+V) into WhatsApp.
+ * Uses Promise<Blob> inside ClipboardItem first so Chrome/Safari preserve the click gesture during rendering.
  */
 export async function copyReceiptImageToClipboard(element: HTMLElement): Promise<boolean> {
+  if (!navigator.clipboard || typeof window === 'undefined' || !window.ClipboardItem) {
+    return false;
+  }
+
+  const renderOptions = {
+    quality: 0.95,
+    pixelRatio: 2,
+    skipFonts: true,
+    backgroundColor: '#ffffff',
+    filter: (node: HTMLElement) => {
+      if (node instanceof HTMLElement && (node.classList.contains('no-print') || node.tagName === 'BUTTON')) {
+        return false;
+      }
+      return true;
+    },
+  };
+
   try {
-    if (!navigator.clipboard || !window.ClipboardItem) {
-      return false;
-    }
-
-    const blob = await toBlob(element, {
-      quality: 0.95,
-      pixelRatio: 2,
-      backgroundColor: '#ffffff',
-      filter: (node) => {
-        if (node instanceof HTMLElement && (node.classList.contains('no-print') || node.tagName === 'BUTTON')) {
-          return false;
-        }
-        return true;
-      },
+    const blobPromise = toBlob(element, renderOptions).then((blob) => {
+      if (!blob) throw new Error('Failed to render image blob');
+      return blob;
     });
-
-    if (!blob) return false;
 
     await navigator.clipboard.write([
       new ClipboardItem({
-        'image/png': blob,
+        'image/png': blobPromise,
       }),
     ]);
 
     return true;
-  } catch (err) {
-    console.warn('Clipboard write image not supported or failed:', err);
-    return false;
+  } catch {
+    // Fallback for browsers that do not accept Promise<Blob> in ClipboardItem
+    try {
+      const blob = await toBlob(element, renderOptions);
+      if (!blob) return false;
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'image/png': blob,
+        }),
+      ]);
+      return true;
+    } catch (err) {
+      console.warn('Clipboard write image not supported or failed:', err);
+      return false;
+    }
   }
 }

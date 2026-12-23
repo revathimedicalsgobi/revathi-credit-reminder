@@ -242,30 +242,10 @@ export function AIAssistantModal() {
 
   return (
     <>
-      {/* Floating Action Trigger Button (Bottom Right) */}
-      {!isOpen && (
-        <button
-          onClick={() => setIsOpen(true)}
-          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[9999] flex items-center gap-2 sm:gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 text-white rounded-full shadow-2xl hover:shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all duration-300 no-print group border-2 border-white/30"
-          aria-label="Open AI Assistant"
-        >
-          <div className="relative">
-            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300 animate-pulse" />
-            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 rounded-full animate-ping" />
-          </div>
-          <div className="flex flex-col text-left">
-            <span className="text-[10px] sm:text-xs font-black tracking-wide uppercase text-emerald-100 flex items-center gap-1">
-              Revathi AI <span className="bg-white/20 text-[9px] sm:text-[10px] px-1 rounded font-mono">FREE</span>
-            </span>
-            <span className="text-xs sm:text-sm font-bold text-white">வாய்ஸ் அசிஸ்டன்ட் 🎙️</span>
-          </div>
-        </button>
-      )}
-
-      {/* Main AI Chat Modal */}
+      {/* Main AI Chat Modal (triggered via Navbar "AI" button so page content is never covered) */}
       {isOpen && (
         <div
-          className={`fixed z-[9999] transition-all duration-300 no-print flex flex-col bg-white border border-slate-200 shadow-2xl rounded-2xl overflow-hidden ${
+          className={`fixed z-[60] transition-all duration-300 no-print flex flex-col bg-white border border-slate-200 shadow-2xl rounded-2xl overflow-hidden ${
             isMinimized
               ? 'bottom-4 right-4 sm:bottom-6 sm:right-6 w-72 sm:w-80 h-14 sm:h-16'
               : 'bottom-2 right-2 sm:bottom-6 sm:right-6 w-[calc(100vw-1rem)] sm:w-[440px] h-[85vh] sm:h-[600px] max-h-[92vh]'

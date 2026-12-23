@@ -15,6 +15,7 @@ import { formatDisplayDate, formatShortDate, numberToIndianRupeeWords } from '@/
 import { ReceiptDetails } from '@/lib/types';
 import {
   downloadReceiptAsJpeg,
+  copyReceiptImageToClipboard,
   buildWhatsAppPaymentReceiptText,
   getWhatsAppDirectUrl,
 } from '@/lib/whatsapp-share';
@@ -112,30 +113,38 @@ export function ReceiptModal({
       totalOutstandingBalance: receipt.total_outstanding_balance,
     });
 
+    const directUrl = getWhatsAppDirectUrl(phone, receiptText);
     setIsSendingWhatsApp(true);
 
+    let copied = false;
     try {
-      const res = await fetch('/api/whatsapp/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: phone,
-          message: receiptText,
-        }),
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Payment receipt sent to ${receipt.customer_name} via WhatsApp!`);
-      } else {
-        const directUrl = getWhatsAppDirectUrl(phone, receiptText);
-        window.open(directUrl, '_blank', 'noopener,noreferrer');
-        showToast('WhatsApp opened with payment receipt!');
+      // 1. Copy receipt image to clipboard FIRST so browser keeps click gesture permission
+      if (receiptRef.current) {
+        copied = await copyReceiptImageToClipboard(receiptRef.current);
+        if (!copied) {
+          // Fallback: download JPEG if browser restricts image clipboard
+          const safeName = (receipt.customer_name || 'Customer').replace(/[^a-zA-Z0-9]/g, '_');
+          await downloadReceiptAsJpeg(
+            receiptRef.current,
+            `Receipt_${receipt.receipt_number}_${safeName}.jpg`
+          );
+        }
       }
+
+      // 2. Redirect / open WhatsApp chat ready to paste image
+      const opened = window.open(directUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        window.location.href = directUrl;
+      }
+
+      showToast(
+        copied
+          ? 'Receipt image copied! Press Ctrl+V (Paste) in WhatsApp.'
+          : 'WhatsApp opened! Receipt image downloaded (clipboard blocked by browser).'
+      );
     } catch {
-      const directUrl = getWhatsAppDirectUrl(phone, receiptText);
       window.open(directUrl, '_blank', 'noopener,noreferrer');
-      showToast('WhatsApp opened with payment receipt!');
+      showToast('WhatsApp opened with payment receipt text!');
     } finally {
       setIsSendingWhatsApp(false);
     }
@@ -577,7 +586,7 @@ export function ReceiptModal({
               className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black text-white bg-[#007A33] hover:bg-[#006128] rounded-xl shadow-md transition-all"
             >
               <MessageCircle className="w-4 h-4" />
-              <span>{isSendingWhatsApp ? 'Sending...' : 'WhatsApp Receipt'}</span>
+              <span>{isSendingWhatsApp ? 'Copying Image...' : 'WhatsApp Receipt'}</span>
             </button>
           </div>
         </div>
