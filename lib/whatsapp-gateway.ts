@@ -45,9 +45,49 @@ export function getGatewayCredentials(config?: WhatsAppGatewayConfig) {
 }
 
 /**
- * Check if the UltraMsg WhatsApp Gateway is connected and authenticated
+ * Check if the configured WhatsApp Gateway (Free Baileys Bot first, then UltraMsg) is connected
  */
 export async function checkWhatsAppGatewayStatus(config?: WhatsAppGatewayConfig): Promise<GatewayStatusResponse> {
+  const freeBotUrl = (process.env.WHATSAPP_BOT_URL || '').replace(/\/+$/, '');
+  const freeBotKey = (process.env.WHATSAPP_BOT_API_KEY || '').trim();
+
+  if (freeBotUrl && !config?.instanceId) {
+    try {
+      const headers: Record<string, string> = {};
+      if (freeBotKey) headers['Authorization'] = `Bearer ${freeBotKey}`;
+      const res = await fetch(`${freeBotUrl}/status`, {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        return {
+          connected: false,
+          authenticated: false,
+          instanceId: 'free-baileys-bot',
+          error: `Free bot HTTP ${res.status}`,
+        };
+      }
+      const data = await res.json();
+      return {
+        connected: Boolean(data?.connected),
+        authenticated: Boolean(data?.authenticated),
+        status: data?.state || 'disconnected',
+        substatus: data?.phone ? `+${data.phone}` : `${data?.sentToday ?? 0}/${data?.dailyLimit ?? 60} today`,
+        instanceId: 'free-baileys-bot',
+        error: data?.connected ? undefined : (data?.error || `Scan QR at ${freeBotUrl}/qr`),
+      };
+    } catch (err: any) {
+      return {
+        connected: false,
+        authenticated: false,
+        instanceId: 'free-baileys-bot',
+        error: err?.message || 'Free WhatsApp bot is offline',
+      };
+    }
+  }
+
   const { instanceId, token } = getGatewayCredentials(config);
 
   if (!instanceId || !token) {
@@ -110,20 +150,53 @@ export async function sendWhatsAppGatewayMessage({
   body: string;
   config?: WhatsAppGatewayConfig;
 }): Promise<SendMessageResponse> {
+  const cleanTo = formatPhoneForGateway(to);
+  if (!cleanTo || cleanTo.length < 10) {
+    return {
+      success: false,
+      error: `Invalid recipient phone number: ${to}`,
+    };
+  }
+
+  // Prefer Free Self-Hosted Baileys Bot whenever configured
+  const freeBotUrl = (process.env.WHATSAPP_BOT_URL || '').replace(/\/+$/, '');
+  const freeBotKey = (process.env.WHATSAPP_BOT_API_KEY || '').trim();
+  if (freeBotUrl && !config?.instanceId) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (freeBotKey) headers['Authorization'] = `Bearer ${freeBotKey}`;
+      const res = await fetch(`${freeBotUrl}/send`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ to: cleanTo, message: body }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        return {
+          success: true,
+          messageId: String(data.messageId || `baileys_${Date.now()}`),
+          status: data.status || 'sent',
+        };
+      }
+      return {
+        success: false,
+        error: data?.error || `Free WhatsApp bot failed (${res.status})`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to reach free WhatsApp bot',
+      };
+    }
+  }
+
   const { instanceId, token } = getGatewayCredentials(config);
 
   if (!instanceId || !token) {
     return {
       success: false,
       error: 'WhatsApp Gateway not configured. Missing instanceId or token.',
-    };
-  }
-
-  const cleanTo = formatPhoneForGateway(to);
-  if (!cleanTo || cleanTo.length < 10) {
-    return {
-      success: false,
-      error: `Invalid recipient phone number: ${to}`,
     };
   }
 
@@ -178,20 +251,53 @@ export async function sendWhatsAppGatewayImage({
   caption?: string;
   config?: WhatsAppGatewayConfig;
 }): Promise<SendMessageResponse> {
+  const cleanTo = formatPhoneForGateway(to);
+  if (!cleanTo || cleanTo.length < 10) {
+    return {
+      success: false,
+      error: `Invalid recipient phone number: ${to}`,
+    };
+  }
+
+  // Prefer Free Self-Hosted Baileys Bot whenever configured
+  const freeBotUrl = (process.env.WHATSAPP_BOT_URL || '').replace(/\/+$/, '');
+  const freeBotKey = (process.env.WHATSAPP_BOT_API_KEY || '').trim();
+  if (freeBotUrl && !config?.instanceId) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (freeBotKey) headers['Authorization'] = `Bearer ${freeBotKey}`;
+      const res = await fetch(`${freeBotUrl}/send`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ to: cleanTo, image, caption: caption || '' }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        return {
+          success: true,
+          messageId: String(data.messageId || `baileys_${Date.now()}`),
+          status: data.status || 'sent',
+        };
+      }
+      return {
+        success: false,
+        error: data?.error || `Free WhatsApp bot image failed (${res.status})`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to reach free WhatsApp bot',
+      };
+    }
+  }
+
   const { instanceId, token } = getGatewayCredentials(config);
 
   if (!instanceId || !token) {
     return {
       success: false,
       error: 'WhatsApp Gateway not configured. Missing instanceId or token.',
-    };
-  }
-
-  const cleanTo = formatPhoneForGateway(to);
-  if (!cleanTo || cleanTo.length < 10) {
-    return {
-      success: false,
-      error: `Invalid recipient phone number: ${to}`,
     };
   }
 

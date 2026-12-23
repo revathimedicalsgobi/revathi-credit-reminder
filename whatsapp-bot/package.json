@@ -1,0 +1,16 @@
+{
+  "name": "revathi-whatsapp-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free self-hosted WhatsApp automation bot (Baileys) for Revathi Medicals and Distributors with anti-ban queue",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.3.0",
+    "dotenv": "^16.4.7",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  }
+}

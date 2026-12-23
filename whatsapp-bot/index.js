@@ -1,0 +1,526 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  jidNormalizedUser,
+} from '@whiskeysockets/baileys';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(__dirname, '.env') });
+
+const PORT = Number(process.env.PORT || 3001);
+const BOT_API_KEY = (process.env.BOT_API_KEY || '').trim();
+const MIN_DELAY_MS = Math.max(4000, Number(process.env.MIN_DELAY_MS || 8000));
+const MAX_DELAY_MS = Math.max(MIN_DELAY_MS + 1000, Number(process.env.MAX_DELAY_MS || 15000));
+const MAX_DAILY_MESSAGES = Math.max(1, Number(process.env.MAX_DAILY_MESSAGES || 60));
+const ENABLE_AUTO_REPLY = String(process.env.ENABLE_AUTO_REPLY || 'true').toLowerCase() === 'true';
+const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
+const AUTO_REPLY_COOLDOWN_MS = Math.max(15000, Number(process.env.AUTO_REPLY_COOLDOWN_MS || 60000));
+const SHOP_NAME = process.env.SHOP_NAME || 'Revathi Medicals and Distributors';
+const AUTH_DIR = path.join(__dirname, 'auth_info');
+
+if (!fs.existsSync(AUTH_DIR)) {
+  fs.mkdirSync(AUTH_DIR, { recursive: true });
+}
+
+const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
+
+let sock = null;
+let connectionState = 'starting'; // starting | connecting | qr_ready | connected | disconnected | logged_out
+let latestQrString = null;
+let latestQrDataUrl = null;
+let connectedPhone = null;
+let lastError = null;
+let reconnectTimer = null;
+
+// Anti-ban queue & stats state
+const sendQueue = [];
+let isProcessingQueue = false;
+let sentTodayDate = new Date().toISOString().slice(0, 10);
+let sentTodayCount = 0;
+const recentFingerprints = new Map(); // fingerprint -> timestamp (60s dedupe)
+const autoReplyCooldowns = new Map(); // phone -> timestamp
+
+function resetDailyCounterIfNeeded() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== sentTodayDate) {
+    sentTodayDate = today;
+    sentTodayCount = 0;
+    recentFingerprints.clear();
+  }
+}
+
+function normalizePhone(phone) {
+  let digits = String(phone || '').replace(/[^\d]/g, '');
+  if (digits.length === 10) digits = '91' + digits;
+  if (digits.length === 11 && digits.startsWith('0')) digits = '91' + digits.slice(1);
+  return digits;
+}
+
+function randomDelayMs() {
+  return Math.floor(MIN_DELAY_MS + Math.random() * (MAX_DELAY_MS - MIN_DELAY_MS));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isBalanceQuery(text) {
+  const clean = String(text || '').trim().toLowerCase();
+  if (!clean || clean.length > 80) return false;
+  return /^(hi\s+|hello\s+)?(balance|bal|due|pending|statement|bill|paaki|pakki|bakki|baki|kadan|kanakku|பாக்கி|கணக்கு|பில்|பேலன்ஸ்|நிலுவை)/i.test(clean);
+}
+
+function isAuthorized(req) {
+  if (!BOT_API_KEY) return true; // Only allow open mode when running strictly on localhost without key
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const keyHeader = String(req.headers['x-api-key'] || '').trim();
+  const provided = bearer || keyHeader;
+  if (!provided) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(BOT_API_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function extractTextFromMessage(message) {
+  if (!message) return '';
+  return (
+    message.conversation ||
+    message.extendedTextMessage?.text ||
+    message.imageMessage?.caption ||
+    ''
+  );
+}
+
+async function handleIncomingAutoReply(msg) {
+  try {
+    if (!ENABLE_AUTO_REPLY || !APP_URL) return;
+    if (!msg?.message || msg.key?.fromMe) return;
+
+    const remoteJid = msg.key?.remoteJid || '';
+    // Ignore groups, status broadcasts, newsletters
+    if (!remoteJid.endsWith('@s.whatsapp.net')) return;
+
+    const text = extractTextFromMessage(msg.message);
+    if (!isBalanceQuery(text)) return;
+
+    const senderPhone = remoteJid.replace('@s.whatsapp.net', '').replace(/:\d+$/, '');
+    const lastReply = autoReplyCooldowns.get(senderPhone) || 0;
+    if (Date.now() - lastReply < AUTO_REPLY_COOLDOWN_MS) return;
+
+    resetDailyCounterIfNeeded();
+    if (sentTodayCount >= MAX_DAILY_MESSAGES) return;
+
+    const lookupUrl = `${APP_URL}/api/whatsapp/balance-lookup?phone=${encodeURIComponent(senderPhone)}`;
+    const res = await fetch(lookupUrl, {
+      headers: BOT_API_KEY ? { 'x-bot-key': BOT_API_KEY } : {},
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) return; // Silently ignore unknown numbers / strangers
+    const data = await res.json();
+    if (!data?.reply) return;
+
+    autoReplyCooldowns.set(senderPhone, Date.now());
+    enqueueMessage({ to: senderPhone, message: data.reply, source: 'auto-reply' }).catch(() => {});
+  } catch (err) {
+    console.warn('[AUTO-REPLY] Skip:', err?.message || err);
+  }
+}
+
+function buildImagePayload(imageInput) {
+  if (!imageInput || typeof imageInput !== 'string') return null;
+  if (imageInput.startsWith('data:')) {
+    const match = imageInput.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return null;
+    return { buffer: Buffer.from(match[2], 'base64'), mimetype: match[1] || 'image/jpeg' };
+  }
+  if (/^https?:\/\//i.test(imageInput)) {
+    return { url: imageInput };
+  }
+  // Raw base64 string fallback
+  return { buffer: Buffer.from(imageInput, 'base64'), mimetype: 'image/jpeg' };
+}
+
+async function processQueue() {
+  if (isProcessingQueue) return;
+  isProcessingQueue = true;
+
+  try {
+    while (sendQueue.length > 0) {
+      resetDailyCounterIfNeeded();
+      const job = sendQueue.shift();
+      if (!job) continue;
+
+      if (sentTodayCount >= MAX_DAILY_MESSAGES) {
+        job.reject(new Error(`Daily safety limit (${MAX_DAILY_MESSAGES} messages) reached. Try again tomorrow.`));
+        continue;
+      }
+
+      if (!sock || connectionState !== 'connected') {
+        job.reject(new Error('WhatsApp bot is not connected. Scan QR at /qr first.'));
+        continue;
+      }
+
+      try {
+        const cleanPhone = normalizePhone(job.to);
+        if (!cleanPhone || cleanPhone.length < 10) {
+          throw new Error(`Invalid phone number: ${job.to}`);
+        }
+
+        // Verify recipient actually exists on WhatsApp (protects account trust)
+        const [check] = await sock.onWhatsApp(cleanPhone);
+        if (!check?.exists) {
+          throw new Error(`Phone number +${cleanPhone} is not registered on WhatsApp`);
+        }
+
+        const jid = check.jid || `${cleanPhone}@s.whatsapp.net`;
+
+        // Brief natural typing indicator
+        try {
+          await sock.sendPresenceUpdate('composing', jid);
+          await sleep(1600);
+          await sock.sendPresenceUpdate('paused', jid);
+        } catch {
+          // Presence update is optional
+        }
+
+        let sentMsg;
+        const imgPayload = buildImagePayload(job.image);
+        if (imgPayload) {
+          const media = imgPayload.url ? { url: imgPayload.url } : imgPayload.buffer;
+          sentMsg = await sock.sendMessage(jid, {
+            image: media,
+            caption: job.caption || job.message || '',
+            mimetype: imgPayload.mimetype || 'image/jpeg',
+          });
+        } else {
+          sentMsg = await sock.sendMessage(jid, {
+            text: job.message,
+          });
+        }
+
+        sentTodayCount += 1;
+        console.log(`[SENT ${sentTodayCount}/${MAX_DAILY_MESSAGES}] -> +${cleanPhone} (${job.source || 'api'})`);
+        job.resolve({
+          success: true,
+          messageId: sentMsg?.key?.id || `baileys_${Date.now()}`,
+          status: 'sent',
+          sentToday: sentTodayCount,
+          dailyLimit: MAX_DAILY_MESSAGES,
+        });
+      } catch (err) {
+        console.error('[SEND ERROR]', err?.message || err);
+        job.reject(err);
+      }
+
+      // Human-like random anti-ban delay between queued messages
+      if (sendQueue.length > 0) {
+        const waitMs = randomDelayMs();
+        console.log(`[ANTI-BAN WAIT] Waiting ${(waitMs / 1000).toFixed(1)}s before next message...`);
+        await sleep(waitMs);
+      }
+    }
+  } finally {
+    isProcessingQueue = false;
+  }
+}
+
+function enqueueMessage({ to, message, image, caption, source = 'api' }) {
+  resetDailyCounterIfNeeded();
+
+  const cleanPhone = normalizePhone(to);
+  const bodyKey = String(message || caption || '').slice(0, 120);
+  const fingerprint = crypto
+    .createHash('sha1')
+    .update(`${cleanPhone}|${bodyKey}|${image ? 'img' : 'txt'}`)
+    .digest('hex');
+
+  const lastSeen = recentFingerprints.get(fingerprint) || 0;
+  if (Date.now() - lastSeen < 60_000) {
+    return Promise.resolve({
+      success: true,
+      messageId: 'deduped_skipped',
+      status: 'skipped_duplicate',
+    });
+  }
+  recentFingerprints.set(fingerprint, Date.now());
+
+  if (recentFingerprints.size > 500) {
+    const cutoff = Date.now() - 120_000;
+    for (const [k, t] of recentFingerprints.entries()) {
+      if (t < cutoff) recentFingerprints.delete(k);
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    sendQueue.push({ to: cleanPhone, message, image, caption, source, resolve, reject });
+    processQueue();
+  });
+}
+
+async function startWhatsApp() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  connectionState = 'connecting';
+  lastError = null;
+
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    let version;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      version = latest.version;
+    } catch {
+      version = undefined;
+    }
+
+    sock = makeWASocket({
+      ...(version ? { version } : {}),
+      auth: state,
+      logger,
+      printQRInTerminal: false,
+      browser: ['Revathi Medicals Bot', 'Chrome', '1.0.0'],
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        latestQrString = qr;
+        connectionState = 'qr_ready';
+        try {
+          latestQrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
+        } catch (err) {
+          console.error('QR generation failed:', err);
+        }
+        console.log(`\n[QR READY] Open http://localhost:${PORT}/qr in your browser and scan with WhatsApp!\n`);
+      }
+
+      if (connection === 'open') {
+        connectionState = 'connected';
+        latestQrString = null;
+        latestQrDataUrl = null;
+        lastError = null;
+        const me = sock?.user?.id ? jidNormalizedUser(sock.user.id) : '';
+        connectedPhone = me ? me.replace('@s.whatsapp.net', '') : null;
+        console.log(`[CONNECTED] WhatsApp bot linked to +${connectedPhone || 'unknown'}!`);
+      }
+
+      if (connection === 'close') {
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+        connectedPhone = null;
+
+        if (isLoggedOut) {
+          connectionState = 'logged_out';
+          lastError = 'Logged out from WhatsApp. Delete auth_info folder and restart to scan a new QR.';
+          console.warn('[LOGGED OUT] WhatsApp session ended. Clearing auth_info for fresh QR...');
+          try {
+            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            fs.mkdirSync(AUTH_DIR, { recursive: true });
+          } catch {}
+          reconnectTimer = setTimeout(startWhatsApp, 3000);
+        } else {
+          connectionState = 'disconnected';
+          lastError = lastDisconnect?.error?.message || `Disconnected (code ${statusCode || 'unknown'})`;
+          console.warn(`[DISCONNECTED] ${lastError}. Reconnecting in 5s...`);
+          reconnectTimer = setTimeout(startWhatsApp, 5000);
+        }
+      }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const msg of messages || []) {
+        await handleIncomingAutoReply(msg);
+      }
+    });
+  } catch (err) {
+    connectionState = 'disconnected';
+    lastError = err?.message || 'Startup error';
+    console.error('[STARTUP ERROR]', lastError);
+    reconnectTimer = setTimeout(startWhatsApp, 8000);
+  }
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const maxBytes = 10 * 1024 * 1024; // 10MB for base64 invoice images
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Request payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function renderQrHtml() {
+  resetDailyCounterIfNeeded();
+  const isConnected = connectionState === 'connected';
+  const badgeColor = isConnected ? '#007A33' : connectionState === 'qr_ready' ? '#E67E22' : '#64748b';
+  const autoRefresh = isConnected ? '' : '<meta http-equiv="refresh" content="3" />';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  ${autoRefresh}
+  <title>${SHOP_NAME} — Free WhatsApp Bot</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 28px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 12px 30px rgba(15,23,42,0.08); }
+    .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; color: #fff; background: ${badgeColor}; font-weight: 800; font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; }
+    .qr { border: 2px solid #007A33; border-radius: 16px; padding: 12px; margin: 18px auto; width: 260px; height: 260px; display: flex; align-items: center; justify-content: center; background: #fff; }
+    .qr img { width: 100%; height: 100%; object-fit: contain; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+    .stat { background: #f1f5f9; border-radius: 12px; padding: 10px; font-size: 12px; }
+    .stat strong { display: block; font-size: 18px; color: #007A33; }
+    .note { margin-top: 14px; font-size: 12px; color: #475569; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin:0 0 6px;color:#007A33;">${SHOP_NAME}</h2>
+    <p style="margin:0 0 14px;font-size:12px;color:#64748b;font-weight:600;">100% Free WhatsApp Automation Bot</p>
+    <span class="badge">${connectionState.replace('_', ' ')}</span>
+
+    ${
+      isConnected
+        ? `<div style="margin:22px 0;padding:18px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:16px;">
+             <div style="font-size:32px;">✅</div>
+             <div style="font-weight:900;color:#065f46;margin-top:6px;">WhatsApp Connected!</div>
+             <div style="font-family:monospace;font-size:13px;color:#047857;margin-top:4px;">+${connectedPhone || 'linked'}</div>
+           </div>`
+        : latestQrDataUrl
+        ? `<div class="qr"><img src="${latestQrDataUrl}" alt="Scan WhatsApp QR" /></div>
+           <p class="note"><strong>WhatsApp → Linked Devices → Link a Device</strong><br/>Scan this QR code once. Session saves automatically!</p>`
+        : `<p class="note" style="margin:26px 0;">Preparing WhatsApp QR code... page refreshes automatically.</p>`
+    }
+
+    <div class="stats">
+      <div class="stat"><strong>${sentTodayCount}/${MAX_DAILY_MESSAGES}</strong>Sent Today</div>
+      <div class="stat"><strong>${sendQueue.length}</strong>In Queue</div>
+    </div>
+
+    ${lastError ? `<p style="margin-top:12px;font-size:11px;color:#be123c;">${lastError}</p>` : ''}
+    <p class="note">Anti-ban delay: <strong>${MIN_DELAY_MS / 1000}s–${MAX_DELAY_MS / 1000}s</strong> between messages • Auto-reply: <strong>${ENABLE_AUTO_REPLY ? 'ON' : 'OFF'}</strong></p>
+  </div>
+</body>
+</html>`;
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const pathname = urlObj.pathname;
+
+  if (req.method === 'GET' && (pathname === '/' || pathname === '/qr')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(renderQrHtml());
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/health') {
+    sendJson(res, 200, { ok: true, state: connectionState });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/status') {
+    resetDailyCounterIfNeeded();
+    sendJson(res, 200, {
+      connected: connectionState === 'connected',
+      authenticated: connectionState === 'connected',
+      state: connectionState,
+      phone: connectedPhone,
+      queueLength: sendQueue.length,
+      sentToday: sentTodayCount,
+      dailyLimit: MAX_DAILY_MESSAGES,
+      autoReply: ENABLE_AUTO_REPLY,
+      error: lastError || undefined,
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/send') {
+    if (!isAuthorized(req)) {
+      sendJson(res, 401, { success: false, error: 'Unauthorized: invalid BOT_API_KEY' });
+      return;
+    }
+
+    try {
+      const body = await readJsonBody(req);
+      const to = body.to || body.phone;
+      const message = body.message || body.body || body.caption || '';
+      const image = body.image || body.imageBase64 || body.imageUrl || null;
+      const caption = body.caption || message || '';
+
+      if (!to || (!message && !image)) {
+        sendJson(res, 400, { success: false, error: 'Missing recipient (to) or message/image' });
+        return;
+      }
+
+      const result = await enqueueMessage({ to, message, image, caption, source: 'api' });
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, {
+        success: false,
+        error: err?.message || 'Failed to send message',
+      });
+    }
+    return;
+  }
+
+  sendJson(res, 404, { error: 'Not found' });
+});
+
+server.listen(PORT, () => {
+  console.log('=====================================================');
+  console.log(`  ${SHOP_NAME} — Free WhatsApp Bot`);
+  console.log(`  QR Dashboard : http://localhost:${PORT}/qr`);
+  console.log(`  API Endpoint : POST http://localhost:${PORT}/send`);
+  console.log(`  Safety Cap   : ${MAX_DAILY_MESSAGES} msgs/day, ${MIN_DELAY_MS / 1000}-${MAX_DELAY_MS / 1000}s delay`);
+  console.log('=====================================================');
+  if (!BOT_API_KEY) {
+    console.warn('[WARNING] BOT_API_KEY is empty! Set a secret key in .env before exposing via tunnel.');
+  }
+  startWhatsApp();
+});

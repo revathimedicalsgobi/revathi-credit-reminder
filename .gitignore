@@ -26,3 +26,8 @@ yarn-error.log*
 .vscode/
 .idea/
 Thumbs.db
+
+# Free WhatsApp bot private session & dependencies
+whatsapp-bot/node_modules/
+whatsapp-bot/auth_info/
+whatsapp-bot/.env

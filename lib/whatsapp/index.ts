@@ -2,17 +2,28 @@ import { IWhatsAppProvider } from './types';
 import { MetaWhatsAppClient } from './meta-whatsapp-client';
 import { MockWhatsAppClient } from './mock-whatsapp-client';
 import { UltraMsgWhatsAppClient } from './ultramsg-client';
+import { FreeBotWhatsAppClient } from './free-bot-client';
 
 let cachedProvider: IWhatsAppProvider | null = null;
 
 /**
  * Returns the active WhatsApp provider instance:
- * 1. UltraMsg Gateway (if configured)
- * 2. Meta WhatsApp Cloud API (if configured)
- * 3. Mock WhatsApp Client (fallback)
+ * 1. Free Self-Hosted Baileys Bot (if WHATSAPP_BOT_URL is configured)
+ * 2. UltraMsg Gateway (if configured)
+ * 3. Meta WhatsApp Cloud API (if configured)
+ * 4. Mock WhatsApp Client (fallback)
  */
 export function getWhatsAppProvider(): IWhatsAppProvider {
   if (cachedProvider) {
+    return cachedProvider;
+  }
+
+  const freeBotUrl = process.env.WHATSAPP_BOT_URL;
+  if (freeBotUrl && freeBotUrl.trim()) {
+    cachedProvider = new FreeBotWhatsAppClient({
+      botUrl: freeBotUrl.trim(),
+      apiKey: process.env.WHATSAPP_BOT_API_KEY,
+    });
     return cachedProvider;
   }
 
@@ -50,4 +61,4 @@ export * from './types';
 export * from './meta-whatsapp-client';
 export * from './mock-whatsapp-client';
 export * from './ultramsg-client';
-
+export * from './free-bot-client';
