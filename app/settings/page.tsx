@@ -264,57 +264,64 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* WhatsApp Automated Gateway (UltraMsg) */}
+        {/* Free Self-Hosted WhatsApp Bot (Baileys) */}
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-emerald-600" />
-              WhatsApp Automated Gateway (UltraMsg)
+              Free WhatsApp Automation Bot (Baileys)
             </h2>
-            
+
             {whatsappStatus?.statusText === 'Connected' ? (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                <span>Connected ({whatsappStatus.phoneNumberId || 'instance193144'})</span>
+                <span>Connected ({whatsappStatus.phoneNumberId || 'Free Bot'})</span>
               </span>
-            ) : whatsappStatus?.message?.toLowerCase().includes('stopped') || whatsappStatus?.message?.toLowerCase().includes('non-payment') ? (
+            ) : whatsappStatus?.isConfigured ? (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-rose-600" />
-                <span>Stopped: Subscription Expired ({whatsappStatus?.phoneNumberId || 'instance193144'})</span>
+                <span>Disconnected / Offline</span>
               </span>
             ) : (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-amber-600" />
-                <span>{whatsappStatus?.statusText || 'Checking Gateway...'}</span>
+                <span>Not Configured</span>
               </span>
             )}
           </div>
 
-          {/* Subscription Expired Alert Banner */}
-          {(whatsappStatus?.message?.toLowerCase().includes('stopped') || whatsappStatus?.message?.toLowerCase().includes('non-payment')) && (
-            <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-3 animate-in fade-in">
-              <div className="flex items-start gap-2.5 text-rose-900">
-                <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
+          {/* Disconnected / Not Configured Helper Banner */}
+          {whatsappStatus?.statusText !== 'Connected' && (
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3 animate-in fade-in">
+              <div className="flex items-start gap-2.5 text-amber-900">
+                <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-rose-900">
-                    UltraMsg Instance Stopped Due to Non-Payment
+                  <h3 className="text-xs font-black uppercase tracking-wider text-amber-900">
+                    {whatsappStatus?.isConfigured
+                      ? 'Free WhatsApp Bot Needs Attention'
+                      : 'Free WhatsApp Bot Not Connected Yet'}
                   </h3>
-                  <p className="text-xs text-rose-800 leading-relaxed">
-                    Your UltraMsg automated gateway subscription for <strong className="font-mono">instance193144</strong> has expired. UltraMsg halts automated API messaging until the instance plan is extended. Payment updates on UltraMsg every 5 minutes.
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    {whatsappStatus?.isConfigured
+                      ? whatsappStatus.message || 'Bot is offline, waking up, or waiting for QR scan.'
+                      : 'Set WHATSAPP_BOT_URL and WHATSAPP_BOT_API_KEY in your environment variables (Vercel / .env.local), deploy whatsapp-bot on Render Free (or run start-bot.bat on shop PC), and scan the QR code once.'}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a
-                  href="https://ultramsg.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white rounded-lg text-xs font-bold shadow-sm transition-all"
-                >
-                  <span>Renew Subscription on UltraMsg.com</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                {whatsappStatus?.qrUrl && (
+                  <a
+                    href={whatsappStatus.qrUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Open Bot QR Scanner</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
 
                 <button
                   type="button"
@@ -323,13 +330,17 @@ export default function SettingsPage() {
                     const data = await res.json();
                     if (data?.whatsappStatus) {
                       setWhatsappStatus(data.whatsappStatus);
-                      alert(data.whatsappStatus.statusText === 'Connected' ? '✅ UltraMsg is now active and connected!' : 'Status: ' + (data.whatsappStatus.message || 'Still stopped. Please allow 5 minutes after payment.'));
+                      alert(
+                        data.whatsappStatus.statusText === 'Connected'
+                          ? '✅ Free WhatsApp Bot is active and connected!'
+                          : 'Status: ' + (data.whatsappStatus.message || 'Not connected yet.')
+                      );
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold transition-all"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Recheck Connection</span>
+                  <span>Recheck Bot Status</span>
                 </button>
               </div>
             </div>
@@ -338,17 +349,28 @@ export default function SettingsPage() {
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-600">Active Gateway Provider:</span>
-              <span className="font-bold text-slate-900 font-mono">UltraMsg REST Gateway</span>
+              <span className="font-bold text-slate-900 font-mono">100% Free Self-Hosted Bot (Baileys)</span>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-600">Instance ID:</span>
-              <span className="font-bold text-slate-900 font-mono">instance193144</span>
-            </div>
+            {whatsappStatus?.phoneNumberId && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600">Linked WhatsApp Number:</span>
+                <span className="font-bold text-slate-900 font-mono">{whatsappStatus.phoneNumberId}</span>
+              </div>
+            )}
+
+            {whatsappStatus?.sentToday !== undefined && whatsappStatus?.dailyLimit !== undefined && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600">Daily Anti-Ban Safety Usage:</span>
+                <span className="font-bold text-emerald-700 font-mono">
+                  {whatsappStatus.sentToday} / {whatsappStatus.dailyLimit} sent today
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-600">Automated Dispatch Mode:</span>
-              <span className="font-bold text-emerald-700">100% Fully Automated (Zero Manual Clicks)</span>
+              <span className="font-semibold text-slate-600">Monthly Cost:</span>
+              <span className="font-bold text-emerald-700">₹0 / month (100% Free)</span>
             </div>
 
             <div className="pt-3 border-t border-slate-200 space-y-2">
@@ -382,22 +404,17 @@ export default function SettingsPage() {
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({
                             to: phone,
-                            message: `━━━━━━━━━━━━━━━━━━━━━━━\n🏥 *REVATHI MEDICALS & DISTRIBUTORS*\n✅ *WHATSAPP GATEWAY TEST SUCCESSFUL*\n━━━━━━━━━━━━━━━━━━━━━━━\n\nHello! This is a test message from your automated WhatsApp credit manager. Your UltraMsg Gateway (instance193144) is active and running perfectly!\n\nThank you! 🙏`,
+                            message: `━━━━━━━━━━━━━━━━━━━━━━━\n🏥 *REVATHI MEDICALS & DISTRIBUTORS*\n✅ *FREE WHATSAPP BOT TEST SUCCESSFUL*\n━━━━━━━━━━━━━━━━━━━━━━━\n\nHello! This is a test message from your 100% free self-hosted WhatsApp bot. Automation is active and working perfectly!\n\nThank you! 🙏`,
                           }),
                         });
                         const data = await res.json();
                         if (res.ok && data.success) {
                           alert('✅ Test message sent successfully! Check WhatsApp on ' + phone);
                         } else {
-                          const err = data.error || 'Check gateway connection';
-                          if (err.toLowerCase().includes('stopped') || err.toLowerCase().includes('non-payment')) {
-                            alert('❌ UltraMsg Instance Stopped: Your subscription has expired on UltraMsg.com.\n\nYou can renew your subscription at ultramsg.com, or use the "Open in WhatsApp Web" button next to this to send messages for free!');
-                          } else {
-                            alert('❌ Failed: ' + err);
-                          }
+                          alert('❌ Failed: ' + (data.error || 'Check Free WhatsApp bot connection and QR status.'));
                         }
-                      } catch (e: any) {
-                        alert('Error: ' + e.message);
+                      } catch (e: unknown) {
+                        alert('Error: ' + (e instanceof Error ? e.message : 'Network error'));
                       } finally {
                         if (btn) btn.disabled = false;
                       }
@@ -406,7 +423,7 @@ export default function SettingsPage() {
                     className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors disabled:opacity-50 inline-flex items-center gap-1.5"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send Test (UltraMsg)</span>
+                    <span>Send Test (Free Bot)</span>
                   </button>
 
                   <button
@@ -431,7 +448,7 @@ export default function SettingsPage() {
                 </div>
               </div>
               <span className="text-[11px] text-slate-400 block">
-                UltraMsg sends automated messages in the background. WhatsApp Web is 100% free with zero monthly subscription cost.
+                Your Free Bot sends automated messages in the background with anti-ban queue protection. WhatsApp Web is also available as a manual backup.
               </span>
             </div>
           </div>

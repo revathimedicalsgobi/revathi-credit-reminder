@@ -17,9 +17,18 @@ export async function POST(request: NextRequest) {
       minBalance = 1,
       previewOnly = false,
       delaySeconds = 3,
-      instanceId,
-      token,
     } = body;
+
+    // 0. Fetch pharmacy branding settings for personalized messages
+    const { data: settings } = await supabase
+      .from('settings')
+      .select('pharmacy_name, upi_id')
+      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
+      .neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+      .limit(1)
+      .maybeSingle();
+    const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals and Distributors';
+    const upiId = settings?.upi_id || null;
 
     // 1. Fetch all pending purchases with customers and audit logs
     const { data: purchases, error: purchErr } = await supabase
@@ -113,6 +122,8 @@ export async function POST(request: NextRequest) {
           amountPending: single.balance_due,
           totalBillAmount: single.amount_payable,
           paidAmount: single.paid_amount,
+          pharmacyName,
+          upiId,
         });
       } else {
         messageText = buildWhatsAppCustomerStatementText({
@@ -126,6 +137,8 @@ export async function POST(request: NextRequest) {
             date: b.purchase_date,
             amount: b.balance_due,
           })),
+          pharmacyName,
+          upiId,
         });
       }
 
@@ -162,6 +175,7 @@ export async function POST(request: NextRequest) {
     }> = [];
 
     const delayMs = Math.max(1000, delaySeconds * 1000);
+    const todayStr = new Date().toISOString().slice(0, 10);
 
     for (let i = 0; i < targetCustomers.length; i++) {
       const target = targetCustomers[i];
@@ -171,7 +185,6 @@ export async function POST(request: NextRequest) {
         const sendRes = await sendWhatsAppGatewayMessage({
           to: phone,
           body: target.messageText,
-          config: instanceId && token ? { instanceId, token } : undefined,
         });
 
         if (sendRes.success) {
@@ -183,16 +196,20 @@ export async function POST(request: NextRequest) {
             messageId: sendRes.messageId,
           });
 
-          // Log reminder to database for the purchases
+          // Log reminder to database using the exact reminder_logs schema
           for (const bill of target.pendingBills) {
-            await supabase.from('reminder_logs').insert({
-              purchase_id: bill.id,
-              recipient_number: phone,
-              message_id: sendRes.messageId || 'gateway_bulk_auto',
-              days_pending: bill.pending_days,
-              amount_due: bill.balance_due,
-              delivery_status: 'SENT',
-            });
+            await supabase.from('reminder_logs').upsert(
+              {
+                purchase_id: bill.id,
+                reminder_date: todayStr,
+                pending_days: bill.pending_days,
+                message_type: 'PAYMENT_REMINDER',
+                whatsapp_message_id: sendRes.messageId || null,
+                status: 'SENT',
+                error_message: null,
+              },
+              { onConflict: 'purchase_id,reminder_date,message_type' }
+            );
           }
         } else {
           results.push({
@@ -200,8 +217,23 @@ export async function POST(request: NextRequest) {
             customerName: target.customer.name,
             phone,
             success: false,
-            error: sendRes.error || 'Failed to dispatch via gateway',
+            error: sendRes.error || 'Failed to dispatch via Free WhatsApp bot',
           });
+
+          for (const bill of target.pendingBills) {
+            await supabase.from('reminder_logs').upsert(
+              {
+                purchase_id: bill.id,
+                reminder_date: todayStr,
+                pending_days: bill.pending_days,
+                message_type: 'PAYMENT_REMINDER',
+                whatsapp_message_id: null,
+                status: 'FAILED',
+                error_message: sendRes.error || 'Failed to dispatch via Free WhatsApp bot',
+              },
+              { onConflict: 'purchase_id,reminder_date,message_type' }
+            );
+          }
         }
       } catch (sendErr: any) {
         results.push({

@@ -1,22 +1,19 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { checkWhatsAppGatewayStatus } from '@/lib/whatsapp-gateway';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const { searchParams } = new URL(request.url);
-    const instanceId = searchParams.get('instanceId') || undefined;
-    const token = searchParams.get('token') || undefined;
-
-    const status = await checkWhatsAppGatewayStatus({ instanceId, token });
+    const status = await checkWhatsAppGatewayStatus();
     return NextResponse.json(status);
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
         connected: false,
         authenticated: false,
-        error: err?.message || 'Internal error checking WhatsApp gateway status',
+        provider: 'free-bot',
+        error: err instanceof Error ? err.message : 'Internal error checking Free WhatsApp bot status',
       },
       { status: 500 }
     );

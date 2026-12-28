@@ -38,7 +38,12 @@ export default function BulkRemindersPage() {
   const [loading, setLoading] = useState(true);
   const [filterDays, setFilterDays] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
-  const [gatewayStatus, setGatewayStatus] = useState<{ connected: boolean; instanceId?: string } | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<{
+    connected: boolean;
+    substatus?: string;
+    error?: string;
+    qrUrl?: string;
+  } | null>(null);
 
   // Preview Modal
   const [previewCustomer, setPreviewCustomer] = useState<BulkCustomerItem | null>(null);
@@ -228,11 +233,25 @@ export default function BulkRemindersPage() {
         {/* Gateway Connection Indicator */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700">
-            <span className={`w-2.5 h-2.5 rounded-full ${gatewayStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                gatewayStatus?.connected
+                  ? 'bg-emerald-500 animate-pulse'
+                  : gatewayStatus
+                  ? 'bg-rose-500'
+                  : 'bg-amber-500'
+              }`}
+            />
             <span>
-              Gateway:{' '}
+              Free Bot:{' '}
               {gatewayStatus?.connected ? (
-                <strong className="text-emerald-700 font-bold">Connected ({gatewayStatus.instanceId || 'UltraMsg'})</strong>
+                <strong className="text-emerald-700 font-bold">
+                  Connected{gatewayStatus.substatus ? ` (${gatewayStatus.substatus})` : ''}
+                </strong>
+              ) : gatewayStatus ? (
+                <strong className="text-rose-700 font-bold" title={gatewayStatus.error}>
+                  Disconnected
+                </strong>
               ) : (
                 <strong className="text-amber-700 font-bold">Checking...</strong>
               )}
@@ -550,16 +569,21 @@ export default function BulkRemindersPage() {
             {/* Live Logs Stream */}
             <div className="space-y-1.5 max-h-[180px] overflow-y-auto bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-mono">
               {sendingProgress.logs.map((log, idx) => (
-                <div key={idx} className="flex items-center justify-between text-[11px]">
-                  <span className="truncate max-w-[250px]">{log.customerName}</span>
-                  {log.success ? (
-                    <span className="text-emerald-600 font-bold flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Sent
-                    </span>
-                  ) : (
-                    <span className="text-rose-600 font-bold flex items-center gap-1">
-                      <XCircle className="w-3 h-3" /> Failed
-                    </span>
+                <div key={idx} className="space-y-0.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="truncate max-w-[250px]">{log.customerName}</span>
+                    {log.success ? (
+                      <span className="text-emerald-600 font-bold flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" /> Sent
+                      </span>
+                    ) : (
+                      <span className="text-rose-600 font-bold flex items-center gap-1">
+                        <XCircle className="w-3 h-3" /> Failed
+                      </span>
+                    )}
+                  </div>
+                  {!log.success && log.error && (
+                    <div className="text-[10px] text-rose-500 truncate">{log.error}</div>
                   )}
                 </div>
               ))}

@@ -83,6 +83,11 @@ export interface WhatsAppProviderStatus {
   isMock: boolean;
   phoneNumberId?: string;
   apiVersion?: string;
+  qrUrl?: string;
+  sentToday?: number;
+  dailyLimit?: number;
+  queueLength?: number;
+  storageMode?: string;
   statusText: 'Connected' | 'Not Configured' | 'Mock Mode' | 'Error';
   message?: string;
 }

@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { to, message, image, instanceId, token } = body;
+    const { to, message, image } = body;
 
     if (!to || (!message && !image)) {
       return NextResponse.json(
@@ -15,19 +15,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const config = instanceId && token ? { instanceId, token } : undefined;
-
     const result = image
       ? await sendWhatsAppGatewayImage({
           to,
           image,
           caption: message || '',
-          config,
         })
       : await sendWhatsAppGatewayMessage({
           to,
           body: message,
-          config,
         });
 
     if (!result.success) {
@@ -35,11 +31,11 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json(result);
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
         success: false,
-        error: err?.message || 'Failed to dispatch WhatsApp message',
+        error: err instanceof Error ? err.message : 'Failed to dispatch WhatsApp message',
       },
       { status: 500 }
     );

@@ -58,7 +58,7 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
           message,
           ...(image ? { image, caption: message } : {}),
         }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(60_000),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -161,45 +161,60 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
   }
 
   async getStatus(): Promise<WhatsAppProviderStatus> {
+    const qrUrl = `${this.botUrl}/qr`;
     try {
       const res = await fetch(`${this.botUrl}/status`, {
         method: 'GET',
         headers: this.getHeaders(),
         cache: 'no-store',
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
         return {
           isConfigured: true,
           isMock: false,
+          qrUrl,
           statusText: 'Error',
           message: `Free WhatsApp bot returned HTTP ${res.status}`,
         };
       }
 
       const data = await res.json();
+      const sentToday = typeof data?.sentToday === 'number' ? data.sentToday : undefined;
+      const dailyLimit = typeof data?.dailyLimit === 'number' ? data.dailyLimit : undefined;
       if (data?.connected) {
         return {
           isConfigured: true,
           isMock: false,
+          qrUrl,
+          sentToday,
+          dailyLimit,
+          queueLength: typeof data?.queueLength === 'number' ? data.queueLength : undefined,
+          storageMode: data?.storageMode,
           statusText: 'Connected',
           phoneNumberId: data.phone ? `+${data.phone}` : 'Free Bot',
-          message: `Free Bot Connected • Sent today: ${data.sentToday ?? 0}/${data.dailyLimit ?? 60}`,
+          message: `Free Bot Connected • Sent today: ${sentToday ?? 0}/${dailyLimit ?? 60}`,
         };
       }
 
       return {
         isConfigured: true,
         isMock: false,
-        statusText: 'Not Configured',
-        message: `Bot running (${data?.state || 'disconnected'}). Scan QR at ${this.botUrl}/qr`,
+        qrUrl,
+        sentToday,
+        dailyLimit,
+        queueLength: typeof data?.queueLength === 'number' ? data.queueLength : undefined,
+        storageMode: data?.storageMode,
+        statusText: 'Error',
+        message: `Bot running (${data?.state || 'disconnected'}). Scan QR at ${qrUrl}`,
       };
     } catch (err: unknown) {
       return {
         isConfigured: true,
         isMock: false,
+        qrUrl,
         statusText: 'Error',
-        message: err instanceof Error ? `Bot offline: ${err.message}` : 'Free WhatsApp bot offline',
+        message: err instanceof Error ? `Bot offline or waking up: ${err.message}` : 'Free WhatsApp bot offline',
       };
     }
   }
