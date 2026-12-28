@@ -344,6 +344,10 @@ async function startWhatsApp() {
         const me = sock?.user?.id ? jidNormalizedUser(sock.user.id) : '';
         connectedPhone = me ? me.replace('@s.whatsapp.net', '') : null;
         console.log(`[CONNECTED] WhatsApp bot linked to +${connectedPhone || 'unknown'}!`);
+        // Flush once right after connecting so a newly scanned QR / compacted session persists safely
+        if (USE_SUPABASE_AUTH && activeAuthController?.flush) {
+          activeAuthController.flush().catch(() => {});
+        }
       }
 
       if (connection === 'close') {
@@ -491,6 +495,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && pathname === '/status') {
     resetDailyCounterIfNeeded();
+    const authMetrics = activeAuthController?.getMetrics ? activeAuthController.getMetrics() : undefined;
     sendJson(res, 200, {
       connected: connectionState === 'connected',
       authenticated: connectionState === 'connected',
@@ -501,6 +506,7 @@ const server = http.createServer(async (req, res) => {
       dailyLimit: MAX_DAILY_MESSAGES,
       autoReply: ENABLE_AUTO_REPLY,
       storageMode: USE_SUPABASE_AUTH ? 'supabase' : 'local',
+      ...(authMetrics ? { sessionSaves: authMetrics.totalSaves, sessionSizeKb: authMetrics.lastSessionSizeKb } : {}),
       error: lastError || undefined,
     });
     return;
