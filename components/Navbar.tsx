@@ -16,6 +16,7 @@ import {
   X,
   Sparkles,
   FileText,
+  Sun,
 } from 'lucide-react';
 
 import { createClient } from '@/lib/supabase/client';
@@ -135,6 +136,18 @@ export function Navbar() {
               <span>Bulk Reminders</span>
             </Link>
 
+
+            <Link
+              href="/contacts"
+              className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                pathname.startsWith('/contacts')
+                  ? 'bg-emerald-50 text-emerald-700 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <Sun className="w-4 h-4 text-amber-500" />
+              <span>Contacts & Greetings</span>
+            </Link>
 
             <Link
               href="/reports"
@@ -268,6 +281,19 @@ export function Navbar() {
             >
               <ReceiptText className="w-4 h-4 text-emerald-600" />
               <span>Automated Bulk Reminders</span>
+            </Link>
+
+            <Link
+              href="/contacts"
+              onClick={() => setIsMobileMenuOpen(false)}
+              className={`flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                pathname.startsWith('/contacts')
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Sun className="w-4 h-4 text-amber-500" />
+              <span>Contact Book & Morning Greetings</span>
             </Link>
 
             <Link

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { BulkPaymentSchema } from '@/lib/validations';
 import { roundToTwoDecimals } from '@/lib/calculations';
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
         .select('*, audit_logs(*)')
         .eq('customer_id', customer_id)
         .order('purchase_date', { ascending: true }),
-      supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle(),
+      supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle(),
     ]);
 
     const customer = customerRes.data;

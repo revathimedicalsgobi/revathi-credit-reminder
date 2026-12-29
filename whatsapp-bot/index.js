@@ -11,6 +11,7 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
   jidNormalizedUser,
+  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 import { useSupabaseAuthState } from './supabase-auth.js';
 
@@ -19,17 +20,27 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 
 const PORT = Number(process.env.PORT || 3001);
 const BOT_API_KEY = (process.env.BOT_API_KEY || '').trim();
-const MIN_DELAY_MS = Math.max(4000, Number(process.env.MIN_DELAY_MS || 8000));
-const MAX_DELAY_MS = Math.max(MIN_DELAY_MS + 1000, Number(process.env.MAX_DELAY_MS || 15000));
-const MAX_DAILY_MESSAGES = Math.max(1, Number(process.env.MAX_DAILY_MESSAGES || 60));
+// Anti-ban defaults: 30s–40s randomized gap between EVERY queued message
+const MIN_DELAY_MS = Math.max(10000, Number(process.env.MIN_DELAY_MS || 30000));
+const MAX_DELAY_MS = Math.max(MIN_DELAY_MS + 1000, Number(process.env.MAX_DELAY_MS || 40000));
+const MAX_DAILY_MESSAGES = Math.max(1, Number(process.env.MAX_DAILY_MESSAGES || 80));
 const ENABLE_AUTO_REPLY = String(process.env.ENABLE_AUTO_REPLY || 'true').toLowerCase() === 'true';
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 const AUTO_REPLY_COOLDOWN_MS = Math.max(15000, Number(process.env.AUTO_REPLY_COOLDOWN_MS || 60000));
 const SHOP_NAME = process.env.SHOP_NAME || 'Revathi Medicals and Distributors';
+const OWNER_WHATSAPP_NUMBER = normalizePhone(process.env.OWNER_WHATSAPP_NUMBER || '919698455732');
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-const USE_SUPABASE_AUTH = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+// AUTH_MODE: 'local' (Shop PC = Linked Device #1) | 'supabase' (Render = Linked Device #2) | 'auto'
+const AUTH_MODE = String(process.env.AUTH_MODE || 'auto').toLowerCase();
+const USE_SUPABASE_AUTH =
+  AUTH_MODE === 'supabase'
+    ? Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
+    : AUTH_MODE === 'local'
+    ? false
+    : Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 const AUTH_DIR = path.join(__dirname, 'auth_info');
+const NODE_LABEL = process.env.NODE_LABEL || (USE_SUPABASE_AUTH ? 'Render Cloud' : 'Shop PC');
 
 if (!USE_SUPABASE_AUTH && !fs.existsSync(AUTH_DIR)) {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -41,7 +52,6 @@ const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 let sock = null;
 let connectionState = 'starting'; // starting | connecting | qr_ready | connected | disconnected | logged_out
-let latestQrString = null;
 let latestQrDataUrl = null;
 let connectedPhone = null;
 let lastError = null;
@@ -54,6 +64,7 @@ let sentTodayDate = new Date().toISOString().slice(0, 10);
 let sentTodayCount = 0;
 const recentFingerprints = new Map(); // fingerprint -> timestamp (60s dedupe)
 const autoReplyCooldowns = new Map(); // phone -> timestamp
+const awaitingScreenshotPhones = new Map(); // phone -> expiresAt timestamp (24h)
 
 function resetDailyCounterIfNeeded() {
   const today = new Date().toISOString().slice(0, 10);
@@ -85,8 +96,31 @@ function isBalanceQuery(text) {
   return /^(hi\s+|hello\s+)?(balance|bal|due|pending|statement|bill|paaki|pakki|bakki|baki|kadan|kanakku|பாக்கி|கணக்கு|பில்|பேலன்ஸ்|நிலுவை)/i.test(clean);
 }
 
+function isAlreadyPaidReply(text) {
+  const clean = String(text || '').trim().toLowerCase();
+  if (!clean || clean.length > 80) return false;
+  return /^(1|1️⃣|already\s*paid|i\s*(have\s*)?paid|paid(\s+already|\s+now|\s+today)?|payment\s*(done|sent|completed)|done|sent|transferred|gpay\s*done|phonepe\s*done|பணம்\s*கட்டிட்டேன்|கட்டிட்டேன்|அனுப்பிட்டேன்|செலுத்திவிட்டேன்|கட்டியாச்சு)\b/i.test(
+    clean
+  );
+}
+
+function isWillPayReply(text) {
+  const clean = String(text || '').trim().toLowerCase();
+  if (!clean || clean.length > 80) return false;
+  return /^(2|2️⃣|i\s*will\s*pay|will\s*pay(\s+soon|\s+later|\s+tomorrow)?|pay\s*(later|soon|tomorrow)|tomorrow|evening|later|ok\s*i\s*will\s*pay|கட்டுறேன்|செலுத்துவேன்|நாளைக்கு|பிறகு)\b/i.test(
+    clean
+  );
+}
+
+function looksLikePaymentCaption(text) {
+  const clean = String(text || '').trim().toLowerCase();
+  return /(paid|payment|gpay|phonepe|paytm|upi|utr|txn|transaction|ref|done|sent|screenshot|பணம்|கட்டிட்டேன்|அனுப்பிட்டேன்)/i.test(
+    clean
+  );
+}
+
 function isAuthorized(req) {
-  if (!BOT_API_KEY) return true; // Only allow open mode when running strictly on localhost without key
+  if (!BOT_API_KEY) return true;
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const keyHeader = String(req.headers['x-api-key'] || '').trim();
@@ -109,19 +143,150 @@ function extractTextFromMessage(message) {
   );
 }
 
+async function notifyAppIncomingEvent({ phone, eventType, messageText, hasImage = false }) {
+  if (!APP_URL) return null;
+  try {
+    const res = await fetch(`${APP_URL}/api/whatsapp/incoming-event`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(BOT_API_KEY ? { 'x-bot-key': BOT_API_KEY } : {}),
+      },
+      body: JSON.stringify({ phone, eventType, messageText, hasImage }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn('[INCOMING EVENT] App notify skipped:', err?.message || err);
+    return null;
+  }
+}
+
+async function sendDirectInternalMessage(toPhone, text, imageDataUrl = null, source = 'auto-reply') {
+  const cleanTo = normalizePhone(toPhone);
+  if (!cleanTo || cleanTo.length < 10) return;
+  enqueueMessage({
+    to: cleanTo,
+    message: text,
+    image: imageDataUrl,
+    caption: text,
+    source,
+    priority: 'high',
+  }).catch((err) => console.warn('[INTERNAL SEND]', err?.message || err));
+}
+
 async function handleIncomingAutoReply(msg) {
   try {
-    if (!ENABLE_AUTO_REPLY || !APP_URL) return;
+    if (!ENABLE_AUTO_REPLY) return;
     if (!msg?.message || msg.key?.fromMe) return;
 
     const remoteJid = msg.key?.remoteJid || '';
-    // Ignore groups, status broadcasts, newsletters
     if (!remoteJid.endsWith('@s.whatsapp.net')) return;
 
-    const text = extractTextFromMessage(msg.message);
-    if (!isBalanceQuery(text)) return;
-
     const senderPhone = remoteJid.replace('@s.whatsapp.net', '').replace(/:\d+$/, '');
+    const text = extractTextFromMessage(msg.message);
+    const hasImage = Boolean(msg.message?.imageMessage);
+    const awaitingUntil = awaitingScreenshotPhones.get(senderPhone) || 0;
+    const isAwaitingScreenshot = awaitingUntil > Date.now();
+
+    // 1. Payment screenshot image (when customer previously replied "1 - Already Paid" OR captioned as payment)
+    if (hasImage && (isAwaitingScreenshot || looksLikePaymentCaption(text))) {
+      awaitingScreenshotPhones.delete(senderPhone);
+      let screenshotDataUrl = null;
+      try {
+        const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger });
+        const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
+        screenshotDataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
+      } catch (err) {
+        console.warn('[SCREENSHOT DOWNLOAD]', err?.message || err);
+      }
+
+      const appRes = await notifyAppIncomingEvent({
+        phone: senderPhone,
+        eventType: 'PAYMENT_SCREENSHOT',
+        messageText: text || '',
+        hasImage: Boolean(screenshotDataUrl),
+      });
+
+      const customerAck =
+        appRes?.reply ||
+        `நன்றி! ✅ உங்கள் Payment Screenshot கிடைத்தது. சரிபார்த்து விரைவில் ரசீது (Receipt) அனுப்புகிறோம்! 🙏\n\n— *${SHOP_NAME}*`;
+      sendDirectInternalMessage(senderPhone, customerAck, null, 'screenshot-ack');
+
+      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
+      const ownerAlert =
+        appRes?.ownerAlertText ||
+        `✅ *PAYMENT SCREENSHOT RECEIVED!*\n\n📞 *Phone:* +${senderPhone}${text ? `\n📝 *Note:* ${text}` : ''}\n\n👉 சரிபார்த்து App-ல் *Mark Paid* செய்யவும்!`;
+      if (ownerPhone && ownerPhone !== senderPhone) {
+        sendDirectInternalMessage(ownerPhone, ownerAlert, screenshotDataUrl, 'owner-alert');
+      }
+      return;
+    }
+
+    // 2. Customer replied "1" / "Already Paid"
+    if (isAlreadyPaidReply(text)) {
+      awaitingScreenshotPhones.set(senderPhone, Date.now() + 24 * 60 * 60 * 1000);
+      const appRes = await notifyAppIncomingEvent({
+        phone: senderPhone,
+        eventType: 'REPLY_ALREADY_PAID',
+        messageText: text,
+      });
+
+      const askScreenshotReply =
+        appRes?.reply ||
+        `நன்றி! 🙏\n\nஉங்கள் *Payment Screenshot* (GPay / PhonePe / Paytm / UPI) அல்லது *Transaction ID*-ஐ இங்கே அனுப்பவும்.\n\n📸 *Kindly send your payment screenshot here.*\nசரிபார்த்ததும் உடனே ரசீது அனுப்புகிறோம்! ✅\n\n— *${SHOP_NAME}*`;
+      sendDirectInternalMessage(senderPhone, askScreenshotReply, null, 'ask-screenshot');
+
+      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
+      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
+        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
+      }
+      return;
+    }
+
+    // 3. Customer replied "2" / "I will Pay"
+    if (isWillPayReply(text)) {
+      const appRes = await notifyAppIncomingEvent({
+        phone: senderPhone,
+        eventType: 'REPLY_WILL_PAY',
+        messageText: text,
+      });
+
+      const willPayReply =
+        appRes?.reply ||
+        `நன்றி! 🙏 உங்கள் பதிலைப் பதிவு செய்துவிட்டோம். பணம் செலுத்தியதும் *"1"* அல்லது *Payment Screenshot* அனுப்பவும்.\n\n— *${SHOP_NAME}*`;
+      sendDirectInternalMessage(senderPhone, willPayReply, null, 'will-pay-ack');
+
+      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
+      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
+        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
+      }
+      return;
+    }
+
+    // 4. Customer sent a Transaction ID / UTR text while awaiting screenshot
+    if (isAwaitingScreenshot && text && /(utr|txn|ref|id|\b\d{10,16}\b)/i.test(text)) {
+      awaitingScreenshotPhones.delete(senderPhone);
+      const appRes = await notifyAppIncomingEvent({
+        phone: senderPhone,
+        eventType: 'PAYMENT_SCREENSHOT',
+        messageText: text,
+        hasImage: false,
+      });
+      if (appRes?.reply) {
+        sendDirectInternalMessage(senderPhone, appRes.reply, null, 'txn-ack');
+      }
+      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
+      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
+        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
+      }
+      return;
+    }
+
+    // 5. Existing Auto Balance Inquiry Reply (ONLY for saved credit customers!)
+    if (!APP_URL || !isBalanceQuery(text)) return;
+
     const lastReply = autoReplyCooldowns.get(senderPhone) || 0;
     if (Date.now() - lastReply < AUTO_REPLY_COOLDOWN_MS) return;
 
@@ -134,12 +299,12 @@ async function handleIncomingAutoReply(msg) {
       signal: AbortSignal.timeout(8000),
     });
 
-    if (!res.ok) return; // Silently ignore unknown numbers / strangers
+    if (!res.ok) return;
     const data = await res.json();
     if (!data?.reply) return;
 
     autoReplyCooldowns.set(senderPhone, Date.now());
-    enqueueMessage({ to: senderPhone, message: data.reply, source: 'auto-reply' }).catch(() => {});
+    sendDirectInternalMessage(senderPhone, data.reply, null, 'balance-reply');
   } catch (err) {
     console.warn('[AUTO-REPLY] Skip:', err?.message || err);
   }
@@ -155,7 +320,6 @@ function buildImagePayload(imageInput) {
   if (/^https?:\/\//i.test(imageInput)) {
     return { url: imageInput };
   }
-  // Raw base64 string fallback
   return { buffer: Buffer.from(imageInput, 'base64'), mimetype: 'image/jpeg' };
 }
 
@@ -169,8 +333,10 @@ async function processQueue() {
       const job = sendQueue.shift();
       if (!job) continue;
 
-      if (sentTodayCount >= MAX_DAILY_MESSAGES) {
-        job.reject(new Error(`Daily safety limit (${MAX_DAILY_MESSAGES} messages) reached. Try again tomorrow.`));
+      if (sentTodayCount >= MAX_DAILY_MESSAGES && job.source !== 'owner-alert') {
+        job.reject(
+          new Error(`Daily safety limit (${MAX_DAILY_MESSAGES} messages) reached. Try again tomorrow.`)
+        );
         continue;
       }
 
@@ -185,7 +351,6 @@ async function processQueue() {
           throw new Error(`Invalid phone number: ${job.to}`);
         }
 
-        // Verify recipient actually exists on WhatsApp (protects account trust)
         const [check] = await sock.onWhatsApp(cleanPhone);
         if (!check?.exists) {
           throw new Error(`Phone number +${cleanPhone} is not registered on WhatsApp`);
@@ -196,10 +361,10 @@ async function processQueue() {
         // Brief natural typing indicator
         try {
           await sock.sendPresenceUpdate('composing', jid);
-          await sleep(1600);
+          await sleep(1800);
           await sock.sendPresenceUpdate('paused', jid);
         } catch {
-          // Presence update is optional
+          // Optional
         }
 
         let sentMsg;
@@ -231,9 +396,13 @@ async function processQueue() {
         job.reject(err);
       }
 
-      // Human-like random anti-ban delay between queued messages
+      // Human-like 30s–40s anti-ban delay between queued messages
       if (sendQueue.length > 0) {
-        const waitMs = randomDelayMs();
+        const nextJob = sendQueue[0];
+        const waitMs =
+          nextJob?.source === 'owner-alert' || nextJob?.source === 'ask-screenshot' || nextJob?.source === 'screenshot-ack'
+            ? 3000
+            : randomDelayMs();
         console.log(`[ANTI-BAN WAIT] Waiting ${(waitMs / 1000).toFixed(1)}s before next message...`);
         await sleep(waitMs);
       }
@@ -243,7 +412,7 @@ async function processQueue() {
   }
 }
 
-function enqueueMessage({ to, message, image, caption, source = 'api' }) {
+function enqueueMessage({ to, message, image, caption, source = 'api', priority = 'normal' }) {
   resetDailyCounterIfNeeded();
 
   const cleanPhone = normalizePhone(to);
@@ -254,7 +423,7 @@ function enqueueMessage({ to, message, image, caption, source = 'api' }) {
     .digest('hex');
 
   const lastSeen = recentFingerprints.get(fingerprint) || 0;
-  if (Date.now() - lastSeen < 60_000) {
+  if (Date.now() - lastSeen < 60_000 && source !== 'owner-alert') {
     return Promise.resolve({
       success: true,
       messageId: 'deduped_skipped',
@@ -271,9 +440,36 @@ function enqueueMessage({ to, message, image, caption, source = 'api' }) {
   }
 
   return new Promise((resolve, reject) => {
-    sendQueue.push({ to: cleanPhone, message, image, caption, source, resolve, reject });
+    const job = { to: cleanPhone, message, image, caption, source, resolve, reject };
+    if (priority === 'high') {
+      sendQueue.unshift(job);
+    } else {
+      sendQueue.push(job);
+    }
     processQueue();
   });
+}
+
+function enqueueMessageAsync({ to, message, image, caption, source = 'batch' }) {
+  resetDailyCounterIfNeeded();
+  const cleanPhone = normalizePhone(to);
+  const queuePosition = sendQueue.length + 1;
+  const avgDelaySec = Math.round((MIN_DELAY_MS + MAX_DELAY_MS) / 2000);
+  const estimatedWaitSeconds = (queuePosition - 1) * avgDelaySec;
+
+  // Fire-and-forget enqueue with error logging so HTTP returns immediately (zero Vercel timeout!)
+  enqueueMessage({ to: cleanPhone, message, image, caption, source }).catch((err) => {
+    console.error(`[ASYNC QUEUE ERROR] -> +${cleanPhone}:`, err?.message || err);
+  });
+
+  return {
+    success: true,
+    queued: true,
+    messageId: `queued_${Date.now()}_${queuePosition}`,
+    queuePosition,
+    estimatedWaitSeconds,
+    status: 'queued',
+  };
 }
 
 async function startWhatsApp() {
@@ -302,6 +498,7 @@ async function startWhatsApp() {
       saveCreds = fileAuth.saveCreds;
       activeAuthController = null;
     }
+
     let version;
     try {
       const latest = await fetchLatestBaileysVersion();
@@ -315,7 +512,7 @@ async function startWhatsApp() {
       auth: state,
       logger,
       printQRInTerminal: false,
-      browser: ['Revathi Medicals Bot', 'Chrome', '1.0.0'],
+      browser: [`Revathi Medicals (${NODE_LABEL})`, 'Chrome', '1.0.0'],
       markOnlineOnConnect: false,
       syncFullHistory: false,
     });
@@ -326,25 +523,22 @@ async function startWhatsApp() {
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
-        latestQrString = qr;
         connectionState = 'qr_ready';
         try {
           latestQrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
         } catch (err) {
           console.error('QR generation failed:', err);
         }
-        console.log(`\n[QR READY] Open http://localhost:${PORT}/qr in your browser and scan with WhatsApp!\n`);
+        console.log(`\n[QR READY - ${NODE_LABEL}] Open http://localhost:${PORT}/qr and scan with WhatsApp!\n`);
       }
 
       if (connection === 'open') {
         connectionState = 'connected';
-        latestQrString = null;
         latestQrDataUrl = null;
         lastError = null;
         const me = sock?.user?.id ? jidNormalizedUser(sock.user.id) : '';
         connectedPhone = me ? me.replace('@s.whatsapp.net', '') : null;
-        console.log(`[CONNECTED] WhatsApp bot linked to +${connectedPhone || 'unknown'}!`);
-        // Flush once right after connecting so a newly scanned QR / compacted session persists safely
+        console.log(`[CONNECTED - ${NODE_LABEL}] WhatsApp bot linked to +${connectedPhone || 'unknown'}!`);
         if (USE_SUPABASE_AUTH && activeAuthController?.flush) {
           activeAuthController.flush().catch(() => {});
         }
@@ -358,7 +552,7 @@ async function startWhatsApp() {
         if (isLoggedOut) {
           connectionState = 'logged_out';
           lastError = 'Logged out from WhatsApp. Clearing session and generating fresh QR...';
-          console.warn('[LOGGED OUT] WhatsApp session ended. Clearing session for fresh QR...');
+          console.warn(`[LOGGED OUT - ${NODE_LABEL}] Clearing session for fresh QR...`);
           try {
             if (USE_SUPABASE_AUTH && activeAuthController?.clearSession) {
               await activeAuthController.clearSession();
@@ -371,7 +565,7 @@ async function startWhatsApp() {
         } else {
           connectionState = 'disconnected';
           lastError = lastDisconnect?.error?.message || `Disconnected (code ${statusCode || 'unknown'})`;
-          console.warn(`[DISCONNECTED] ${lastError}. Reconnecting in 5s...`);
+          console.warn(`[DISCONNECTED - ${NODE_LABEL}] ${lastError}. Reconnecting in 5s...`);
           reconnectTimer = setTimeout(startWhatsApp, 5000);
         }
       }
@@ -400,7 +594,7 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    const maxBytes = 10 * 1024 * 1024; // 10MB for base64 invoice images
+    const maxBytes = 10 * 1024 * 1024;
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
@@ -434,7 +628,7 @@ function renderQrHtml() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   ${autoRefresh}
-  <title>${SHOP_NAME} — Free WhatsApp Bot</title>
+  <title>${SHOP_NAME} — ${NODE_LABEL}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 16px; }
     .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 28px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 12px 30px rgba(15,23,42,0.08); }
@@ -450,7 +644,7 @@ function renderQrHtml() {
 <body>
   <div class="card">
     <h2 style="margin:0 0 6px;color:#007A33;">${SHOP_NAME}</h2>
-    <p style="margin:0 0 14px;font-size:12px;color:#64748b;font-weight:600;">100% Free WhatsApp Automation Bot</p>
+    <p style="margin:0 0 14px;font-size:12px;color:#64748b;font-weight:700;">Free WhatsApp Bot • ${NODE_LABEL}</p>
     <span class="badge">${connectionState.replace('_', ' ')}</span>
 
     ${
@@ -462,7 +656,7 @@ function renderQrHtml() {
            </div>`
         : latestQrDataUrl
         ? `<div class="qr"><img src="${latestQrDataUrl}" alt="Scan WhatsApp QR" /></div>
-           <p class="note"><strong>WhatsApp → Linked Devices → Link a Device</strong><br/>Scan this QR code once. Session saves automatically!</p>`
+           <p class="note"><strong>WhatsApp → Linked Devices → Link a Device</strong><br/>Scan this QR once for <strong>${NODE_LABEL}</strong>.</p>`
         : `<p class="note" style="margin:26px 0;">Preparing WhatsApp QR code... page refreshes automatically.</p>`
     }
 
@@ -472,7 +666,7 @@ function renderQrHtml() {
     </div>
 
     ${lastError ? `<p style="margin-top:12px;font-size:11px;color:#be123c;">${lastError}</p>` : ''}
-    <p class="note">Anti-ban delay: <strong>${MIN_DELAY_MS / 1000}s–${MAX_DELAY_MS / 1000}s</strong> • Auto-reply: <strong>${ENABLE_AUTO_REPLY ? 'ON' : 'OFF'}</strong><br/>Session Storage: <strong>${USE_SUPABASE_AUTH ? 'Supabase Cloud (persistent)' : 'Local disk'}</strong></p>
+    <p class="note">Anti-ban delay: <strong>${MIN_DELAY_MS / 1000}s–${MAX_DELAY_MS / 1000}s</strong> • Auto-reply: <strong>${ENABLE_AUTO_REPLY ? 'ON' : 'OFF'}</strong><br/>Session Storage: <strong>${USE_SUPABASE_AUTH ? 'Supabase Cloud (gzip)' : 'Local auth_info/'}</strong></p>
   </div>
 </body>
 </html>`;
@@ -489,7 +683,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && pathname === '/health') {
-    sendJson(res, 200, { ok: true, state: connectionState });
+    sendJson(res, 200, { ok: true, state: connectionState, node: NODE_LABEL });
     return;
   }
 
@@ -500,10 +694,12 @@ const server = http.createServer(async (req, res) => {
       connected: connectionState === 'connected',
       authenticated: connectionState === 'connected',
       state: connectionState,
+      node: NODE_LABEL,
       phone: connectedPhone,
       queueLength: sendQueue.length,
       sentToday: sentTodayCount,
       dailyLimit: MAX_DAILY_MESSAGES,
+      delayRangeSeconds: [MIN_DELAY_MS / 1000, MAX_DELAY_MS / 1000],
       autoReply: ENABLE_AUTO_REPLY,
       storageMode: USE_SUPABASE_AUTH ? 'supabase' : 'local',
       ...(authMetrics ? { sessionSaves: authMetrics.totalSaves, sessionSizeKb: authMetrics.lastSessionSizeKb } : {}),
@@ -524,13 +720,25 @@ const server = http.createServer(async (req, res) => {
       const message = body.message || body.body || body.caption || '';
       const image = body.image || body.imageBase64 || body.imageUrl || null;
       const caption = body.caption || message || '';
+      const source = body.source || 'api';
+      const isAsync = Boolean(body.async);
 
       if (!to || (!message && !image)) {
         sendJson(res, 400, { success: false, error: 'Missing recipient (to) or message/image' });
         return;
       }
 
-      const result = await enqueueMessage({ to, message, image, caption, source: 'api' });
+      if (isAsync) {
+        if (!sock || connectionState !== 'connected') {
+          sendJson(res, 503, { success: false, error: 'WhatsApp bot is not connected. Scan QR at /qr first.' });
+          return;
+        }
+        const queued = enqueueMessageAsync({ to, message, image, caption, source });
+        sendJson(res, 202, queued);
+        return;
+      }
+
+      const result = await enqueueMessage({ to, message, image, caption, source });
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, {
@@ -546,11 +754,12 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('=====================================================');
-  console.log(`  ${SHOP_NAME} — Free WhatsApp Bot`);
+  console.log(`  ${SHOP_NAME} — Free WhatsApp Bot (${NODE_LABEL})`);
   console.log(`  QR Dashboard : http://localhost:${PORT}/qr`);
   console.log(`  API Endpoint : POST http://localhost:${PORT}/send`);
-  console.log(`  Auth Storage : ${USE_SUPABASE_AUTH ? 'Supabase Cloud (Persistent)' : 'Local auth_info/'}`);
+  console.log(`  Auth Storage : ${USE_SUPABASE_AUTH ? 'Supabase Cloud (Compressed)' : 'Local auth_info/'}`);
   console.log(`  Safety Cap   : ${MAX_DAILY_MESSAGES} msgs/day, ${MIN_DELAY_MS / 1000}-${MAX_DELAY_MS / 1000}s delay`);
+  console.log(`  Owner Alerts : +${OWNER_WHATSAPP_NUMBER}`);
   console.log('=====================================================');
   if (!BOT_API_KEY) {
     console.warn('[WARNING] BOT_API_KEY is empty! Set a secret key in .env before exposing publicly.');

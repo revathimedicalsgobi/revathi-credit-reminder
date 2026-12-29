@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { formatINR, roundToTwoDecimals } from '@/lib/calculations';
 import { enrichPurchaseWithPayments } from '@/lib/payment-helpers';
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from('settings')
         .select('pharmacy_name, upi_id')
-        .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+        .not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN)
         .limit(1)
         .maybeSingle(),
     ]);

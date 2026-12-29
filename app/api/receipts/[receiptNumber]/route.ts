@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { roundToTwoDecimals } from '@/lib/calculations';
 import {
@@ -56,7 +57,7 @@ export async function GET(
       supabase
         .from('settings')
         .select('*')
-        .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+        .not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN)
         .limit(1)
         .maybeSingle(),
     ]);

@@ -12,80 +12,24 @@ import {
   buildWhatsAppReminderText,
   buildWhatsAppThankYouText,
   buildWhatsAppStockArrivalText,
-  formatPhoneForWhatsApp,
 } from '../whatsapp-share';
+import {
+  checkWhatsAppGatewayStatus,
+  sendWhatsAppGatewayMessage,
+  sendWhatsAppGatewayImage,
+} from '../whatsapp-gateway';
 
 export interface FreeBotConfig {
-  botUrl: string;
+  botUrl?: string;
   apiKey?: string;
 }
 
+/**
+ * Wraps the 2-in-1 Free Bot gateway (Shop PC Primary → Render Cloud Backup).
+ */
 export class FreeBotWhatsAppClient implements IWhatsAppProvider {
-  private botUrl: string;
-  private apiKey: string;
-
-  constructor(config: FreeBotConfig) {
-    this.botUrl = config.botUrl.replace(/\/+$/, '');
-    this.apiKey = (config.apiKey || '').trim();
-  }
-
-  private getHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (this.apiKey) {
-      headers['Authorization'] = `Bearer ${this.apiKey}`;
-    }
-    return headers;
-  }
-
-  private async sendPayload(to: string, message: string, image?: string | null): Promise<WhatsAppSendResult> {
-    const cleanPhone = formatPhoneForWhatsApp(to);
-    if (!cleanPhone || cleanPhone.length < 10) {
-      return {
-        success: false,
-        recipient: to,
-        error: `Invalid recipient phone number: ${to}`,
-      };
-    }
-
-    try {
-      const res = await fetch(`${this.botUrl}/send`, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify({
-          to: cleanPhone,
-          message,
-          ...(image ? { image, caption: message } : {}),
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.success) {
-        return {
-          success: true,
-          messageId: String(data.messageId || `bot_${Date.now()}`),
-          recipient: cleanPhone,
-          rawResponse: data,
-        };
-      }
-
-      return {
-        success: false,
-        recipient: cleanPhone,
-        statusCode: res.status,
-        error: data?.error || `Free WhatsApp bot error (${res.status})`,
-        rawResponse: data,
-      };
-    } catch (err: unknown) {
-      return {
-        success: false,
-        recipient: cleanPhone,
-        error: err instanceof Error ? err.message : 'Unable to reach free WhatsApp bot server',
-      };
-    }
-  }
+  // Constructor kept for backward compatibility; actual node list comes from env via whatsapp-gateway
+  constructor(_config: FreeBotConfig = {}) {}
 
   async sendPurchaseSummary(payload: PurchaseSummaryMessagePayload): Promise<WhatsAppSendResult> {
     const message = buildWhatsAppSummaryText({
@@ -109,7 +53,19 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
       dateWisePendingBills: payload.dateWisePendingBills,
     });
 
-    return this.sendPayload(payload.recipientPhone, message);
+    const res = await sendWhatsAppGatewayMessage({
+      to: payload.recipientPhone,
+      body: message,
+      source: 'purchase-summary',
+    });
+
+    return {
+      success: res.success,
+      messageId: res.messageId,
+      recipient: payload.recipientPhone,
+      error: res.error,
+      rawResponse: res,
+    };
   }
 
   async sendPaymentReminder(payload: PaymentReminderMessagePayload): Promise<WhatsAppSendResult> {
@@ -125,7 +81,19 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
       upiId: payload.upiId,
     });
 
-    return this.sendPayload(payload.recipientPhone, message);
+    const res = await sendWhatsAppGatewayMessage({
+      to: payload.recipientPhone,
+      body: message,
+      source: 'payment-reminder',
+    });
+
+    return {
+      success: res.success,
+      messageId: res.messageId,
+      recipient: payload.recipientPhone,
+      error: res.error,
+      rawResponse: res,
+    };
   }
 
   async sendPaymentReceived(payload: PaymentReceivedMessagePayload): Promise<WhatsAppSendResult> {
@@ -142,7 +110,19 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
       upiId: payload.upiId,
     });
 
-    return this.sendPayload(payload.recipientPhone, message);
+    const res = await sendWhatsAppGatewayMessage({
+      to: payload.recipientPhone,
+      body: message,
+      source: 'payment-received',
+    });
+
+    return {
+      success: res.success,
+      messageId: res.messageId,
+      recipient: payload.recipientPhone,
+      error: res.error,
+      rawResponse: res,
+    };
   }
 
   async sendStockArrival(payload: StockArrivalMessagePayload): Promise<WhatsAppSendResult> {
@@ -157,65 +137,75 @@ export class FreeBotWhatsAppClient implements IWhatsAppProvider {
       imageUrl: payload.imageUrl,
     });
 
-    return this.sendPayload(payload.recipientPhone, message, payload.imageUrl);
+    const res = payload.imageUrl
+      ? await sendWhatsAppGatewayImage({
+          to: payload.recipientPhone,
+          image: payload.imageUrl,
+          caption: message,
+          source: 'stock-arrival',
+        })
+      : await sendWhatsAppGatewayMessage({
+          to: payload.recipientPhone,
+          body: message,
+          source: 'stock-arrival',
+        });
+
+    return {
+      success: res.success,
+      messageId: res.messageId,
+      recipient: payload.recipientPhone,
+      error: res.error,
+      rawResponse: res,
+    };
   }
 
   async getStatus(): Promise<WhatsAppProviderStatus> {
-    const qrUrl = `${this.botUrl}/qr`;
-    try {
-      const res = await fetch(`${this.botUrl}/status`, {
-        method: 'GET',
-        headers: this.getHeaders(),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok) {
-        return {
-          isConfigured: true,
-          isMock: false,
-          qrUrl,
-          statusText: 'Error',
-          message: `Free WhatsApp bot returned HTTP ${res.status}`,
-        };
-      }
-
-      const data = await res.json();
-      const sentToday = typeof data?.sentToday === 'number' ? data.sentToday : undefined;
-      const dailyLimit = typeof data?.dailyLimit === 'number' ? data.dailyLimit : undefined;
-      if (data?.connected) {
-        return {
-          isConfigured: true,
-          isMock: false,
-          qrUrl,
-          sentToday,
-          dailyLimit,
-          queueLength: typeof data?.queueLength === 'number' ? data.queueLength : undefined,
-          storageMode: data?.storageMode,
-          statusText: 'Connected',
-          phoneNumberId: data.phone ? `+${data.phone}` : 'Free Bot',
-          message: `Free Bot Connected • Sent today: ${sentToday ?? 0}/${dailyLimit ?? 60}`,
-        };
-      }
-
+    const gw = await checkWhatsAppGatewayStatus();
+    if (gw.status === 'not_configured') {
       return {
-        isConfigured: true,
+        isConfigured: false,
         isMock: false,
-        qrUrl,
-        sentToday,
-        dailyLimit,
-        queueLength: typeof data?.queueLength === 'number' ? data.queueLength : undefined,
-        storageMode: data?.storageMode,
-        statusText: 'Error',
-        message: `Bot running (${data?.state || 'disconnected'}). Scan QR at ${qrUrl}`,
-      };
-    } catch (err: unknown) {
-      return {
-        isConfigured: true,
-        isMock: false,
-        qrUrl,
-        statusText: 'Error',
-        message: err instanceof Error ? `Bot offline or waking up: ${err.message}` : 'Free WhatsApp bot offline',
+        statusText: 'Not Configured',
+        nodes: gw.nodes,
+        message: gw.error,
       };
     }
+
+    if (gw.connected) {
+      const nodeLabel =
+        gw.activeNode === 'shop-pc'
+          ? 'Shop PC (Primary)'
+          : gw.activeNode === 'render'
+          ? 'Render Cloud (Backup)'
+          : 'Free Bot';
+      return {
+        isConfigured: true,
+        isMock: false,
+        activeNode: gw.activeNode,
+        qrUrl: gw.qrUrl,
+        sentToday: gw.sentToday,
+        dailyLimit: gw.dailyLimit,
+        queueLength: gw.queueLength,
+        storageMode: gw.storageMode,
+        nodes: gw.nodes,
+        statusText: 'Connected',
+        phoneNumberId: gw.substatus || nodeLabel,
+        message: `${nodeLabel} Connected • Sent today: ${gw.sentToday ?? 0}/${gw.dailyLimit ?? 60}`,
+      };
+    }
+
+    return {
+      isConfigured: true,
+      isMock: false,
+      activeNode: gw.activeNode,
+      qrUrl: gw.qrUrl,
+      sentToday: gw.sentToday,
+      dailyLimit: gw.dailyLimit,
+      queueLength: gw.queueLength,
+      storageMode: gw.storageMode,
+      nodes: gw.nodes,
+      statusText: 'Error',
+      message: gw.error || 'Bot offline or waiting for QR scan',
+    };
   }
 }

@@ -373,6 +373,41 @@ export default function SettingsPage() {
               <span className="font-bold text-emerald-700">₹0 / month (100% Free)</span>
             </div>
 
+            {whatsappStatus?.nodes && whatsappStatus.nodes.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 space-y-2">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  2-in-1 Failover Nodes (Priority Order)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {whatsappStatus.nodes.map((node) => (
+                    <div
+                      key={node.role}
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                        node.connected
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{node.label}</div>
+                        <div className="text-[10px] font-mono truncate opacity-75">
+                          {node.connected && node.phone ? `+${node.phone}` : node.error || node.state}
+                        </div>
+                      </div>
+                      <a
+                        href={node.qrUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        {node.connected ? 'Open' : 'Scan QR'}
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="pt-3 border-t border-slate-200 space-y-2">
               <label className="block text-xs font-bold text-slate-700">
                 📲 Send Live Test WhatsApp Message

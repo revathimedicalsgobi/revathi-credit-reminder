@@ -14,12 +14,13 @@ export function getWhatsAppProvider(): IWhatsAppProvider {
     return cachedProvider;
   }
 
-  const freeBotUrl = process.env.WHATSAPP_BOT_URL;
-  if (freeBotUrl && freeBotUrl.trim()) {
-    cachedProvider = new FreeBotWhatsAppClient({
-      botUrl: freeBotUrl.trim(),
-      apiKey: process.env.WHATSAPP_BOT_API_KEY,
-    });
+  const hasFreeBot = Boolean(
+    process.env.WHATSAPP_BOT_PRIMARY_URL?.trim() ||
+      process.env.WHATSAPP_BOT_BACKUP_URL?.trim() ||
+      process.env.WHATSAPP_BOT_URL?.trim()
+  );
+  if (hasFreeBot) {
+    cachedProvider = new FreeBotWhatsAppClient();
     return cachedProvider;
   }
 

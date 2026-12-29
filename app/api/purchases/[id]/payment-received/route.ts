@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getWhatsAppProvider } from '@/lib/whatsapp';
 import { RecordPaymentSchema } from '@/lib/validations';
@@ -133,7 +134,7 @@ export async function POST(
 
     // 6. Fetch Pharmacy Settings & customer's other pending bills in parallel
     const [settingsRes, otherPurchRes] = await Promise.all([
-      supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle(),
+      supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle(),
       purchase.customer_id
         ? supabase
             .from('purchases')

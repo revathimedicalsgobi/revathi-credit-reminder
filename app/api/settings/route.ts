@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PharmacySettingsSchema } from '@/lib/validations';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { getWhatsAppProvider } from '@/lib/whatsapp';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,7 @@ export async function GET() {
     const { data: settings, error } = await supabase
       .from('settings')
       .select('*')
-      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+      .not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN)
       .limit(1)
       .maybeSingle();
 
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest) {
     const { data: existing } = await supabase
       .from('settings')
       .select('id')
-      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+      .not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN)
       .limit(1)
       .maybeSingle();
 

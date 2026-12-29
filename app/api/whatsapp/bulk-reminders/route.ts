@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { computePurchasePaymentDetails } from '@/lib/payment-helpers';
 import { sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
@@ -23,8 +24,7 @@ export async function POST(request: NextRequest) {
     const { data: settings } = await supabase
       .from('settings')
       .select('pharmacy_name, upi_id')
-      .neq('pharmacy_name', 'STOCK_REQUESTS_STORE')
-      .neq('pharmacy_name', 'WHATSAPP_BOT_SESSION')
+      .not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN)
       .limit(1)
       .maybeSingle();
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals and Distributors';

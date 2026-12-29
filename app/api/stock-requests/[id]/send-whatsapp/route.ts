@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStockRequestById, updateStockRequest } from '@/lib/stock-storage';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getWhatsAppProvider } from '@/lib/whatsapp';
 import { buildWhatsAppStockArrivalText, getWhatsAppDirectUrl } from '@/lib/whatsapp-share';
@@ -19,7 +20,7 @@ export async function POST(
 
     // Fetch Pharmacy Settings for branding
     const supabase = createAdminClient();
-    const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle();
+    const { data: settings } = await supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle();
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
 
     let whatsappResult = null;

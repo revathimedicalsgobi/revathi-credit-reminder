@@ -10,6 +10,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: AUTH_MODE
+        value: supabase
+      - key: NODE_LABEL
+        value: Render Cloud
       - key: BOT_API_KEY
         generateValue: true
       - key: SUPABASE_URL
@@ -18,12 +22,14 @@ services:
         sync: false
       - key: APP_URL
         sync: false
+      - key: OWNER_WHATSAPP_NUMBER
+        value: "919698455732"
       - key: MIN_DELAY_MS
-        value: "8000"
+        value: "30000"
       - key: MAX_DELAY_MS
-        value: "15000"
+        value: "40000"
       - key: MAX_DAILY_MESSAGES
-        value: "60"
+        value: "80"
       - key: ENABLE_AUTO_REPLY
         value: "true"
       - key: SHOP_NAME

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { UpdatePurchaseSchema, normalizeWhatsAppNumber } from '@/lib/validations';
 import { calculatePurchaseSummary, roundToTwoDecimals } from '@/lib/calculations';
@@ -308,7 +309,7 @@ export async function PUT(
     let whatsappResult = null;
     if (send_whatsapp) {
       try {
-        const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle();
+        const { data: settings } = await supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle();
         const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
         const upiId = settings?.upi_id || null;
         const paymentQrUrl = settings?.payment_qr_url || null;

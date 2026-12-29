@@ -1,3 +1,4 @@
+import { INTERNAL_SETTINGS_NOT_IN } from '../settings-constants';
 import { createAdminClient } from '../supabase/admin';
 import { normalizeWhatsAppNumber, isValidWhatsAppNumber } from '../validations';
 import { calculatePurchaseSummary, formatINR, roundToTwoDecimals } from '../calculations';
@@ -142,7 +143,7 @@ export async function executeCreateBill(input: CreateBillInput): Promise<ActionR
 
   if (input.send_whatsapp !== false) {
     try {
-      const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle();
+      const { data: settings } = await supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle();
       const whatsappProvider = getWhatsAppProvider();
 
       const res = await whatsappProvider.sendPurchaseSummary({
@@ -516,7 +517,7 @@ export async function executeSendReminder(customerQuery: string): Promise<Action
   const enriched = enrichPurchaseWithPayments(purchase, purchase.audit_logs || []);
   const amountDue = enriched.balance_due || Number(purchase.amount_payable) || 0;
 
-  const { data: settings } = await supabase.from('settings').select('*').neq('pharmacy_name', 'STOCK_REQUESTS_STORE').neq('pharmacy_name', 'WHATSAPP_BOT_SESSION').limit(1).maybeSingle();
+  const { data: settings } = await supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle();
   const whatsappProvider = getWhatsAppProvider();
 
   const res = await whatsappProvider.sendPaymentReminder({

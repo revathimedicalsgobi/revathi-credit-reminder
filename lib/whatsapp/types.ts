@@ -83,11 +83,25 @@ export interface WhatsAppProviderStatus {
   isMock: boolean;
   phoneNumberId?: string;
   apiVersion?: string;
+  activeNode?: 'shop-pc' | 'render' | 'single';
   qrUrl?: string;
   sentToday?: number;
   dailyLimit?: number;
   queueLength?: number;
   storageMode?: string;
+  nodes?: Array<{
+    role: 'shop-pc' | 'render' | 'single';
+    label: string;
+    url: string;
+    connected: boolean;
+    state?: string;
+    phone?: string | null;
+    sentToday?: number;
+    dailyLimit?: number;
+    queueLength?: number;
+    qrUrl: string;
+    error?: string;
+  }>;
   statusText: 'Connected' | 'Not Configured' | 'Mock Mode' | 'Error';
   message?: string;
 }
