@@ -110,7 +110,12 @@ export function getBotNodes(): BotNodeConfig[] {
 }
 
 function buildBotHeaders(apiKey: string, includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    // Bypass interstitial browser screens on free dev/tunnel services (Pinggy, localtunnel, ngrok)
+    'X-Pinggy-No-Screen': 'true',
+    'bypass-tunnel-reminder': 'true',
+    'ngrok-skip-browser-warning': 'true',
+  };
   if (includeJson) headers['Content-Type'] = 'application/json';
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
   return headers;
