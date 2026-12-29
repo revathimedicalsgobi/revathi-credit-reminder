@@ -187,9 +187,9 @@ export async function checkWhatsAppGatewayStatus(): Promise<GatewayStatusRespons
     };
   }
 
-  // Fast timeout on Shop PC (4s) so failover feels instant, longer on Render (15s) for wake-up
+  // Allow enough time (12s) for tunneled Shop PC connections from Vercel + 15s for Render wake-up
   const statuses = await Promise.all(
-    nodes.map((node) => fetchNodeStatus(node, node.role === 'shop-pc' ? 4000 : 15_000))
+    nodes.map((node) => fetchNodeStatus(node, node.role === 'shop-pc' ? 12_000 : 15_000))
   );
 
   // First connected node in priority order wins
@@ -233,22 +233,13 @@ async function dispatchToAvailableNode(payload: Record<string, unknown>): Promis
   const isAsyncQueue = Boolean(payload.async);
 
   for (const node of nodes) {
-    // Quick check for Shop PC when a backup exists so failover is fast
-    if (node.role === 'shop-pc' && nodes.length > 1) {
-      const quickStatus = await fetchNodeStatus(node, 3500);
-      if (!quickStatus.connected) {
-        errors.push(`${node.label}: ${quickStatus.error || 'offline'}`);
-        continue;
-      }
-    }
-
     try {
       const timeoutMs = isAsyncQueue
         ? node.role === 'shop-pc'
-          ? 8000
+          ? 15_000
           : 25_000
         : node.role === 'shop-pc'
-        ? 30_000
+        ? 45_000
         : 60_000;
 
       const res = await fetch(`${node.url}/send`, {
