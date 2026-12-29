@@ -69,6 +69,16 @@ export function formatPhoneForGateway(phone: string): string {
   return cleaned;
 }
 
+function normalizeBotUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Auto-prepend https:// when user pastes a domain without scheme in Vercel env vars
+  return /^localhost\b|^127\.0\.0\.1\b/i.test(trimmed)
+    ? `http://${trimmed}`
+    : `https://${trimmed}`;
+}
+
 /**
  * Returns configured bot nodes in strict priority order:
  * 1. Shop PC (Primary) if WHATSAPP_BOT_PRIMARY_URL is set
@@ -76,11 +86,11 @@ export function formatPhoneForGateway(phone: string): string {
  */
 export function getBotNodes(): BotNodeConfig[] {
   const defaultKey = (process.env.WHATSAPP_BOT_API_KEY || '').trim();
-  const primaryUrl = (process.env.WHATSAPP_BOT_PRIMARY_URL || '').trim().replace(/\/+$/, '');
+  const primaryUrl = normalizeBotUrl(process.env.WHATSAPP_BOT_PRIMARY_URL);
   const primaryKey = (process.env.WHATSAPP_BOT_PRIMARY_API_KEY || defaultKey).trim();
-  const backupUrl = (process.env.WHATSAPP_BOT_BACKUP_URL || '').trim().replace(/\/+$/, '');
+  const backupUrl = normalizeBotUrl(process.env.WHATSAPP_BOT_BACKUP_URL);
   const backupKey = (process.env.WHATSAPP_BOT_BACKUP_API_KEY || defaultKey).trim();
-  const legacyUrl = (process.env.WHATSAPP_BOT_URL || '').trim().replace(/\/+$/, '');
+  const legacyUrl = normalizeBotUrl(process.env.WHATSAPP_BOT_URL);
 
   const nodes: BotNodeConfig[] = [];
   if (primaryUrl) {
