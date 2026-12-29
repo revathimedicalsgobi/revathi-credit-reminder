@@ -140,13 +140,18 @@ export function PurchaseSummaryCard({
 
     try {
       const cardEl = document.getElementById(cardId);
-      let imageDataUrl: string | undefined;
-      if (cardEl) {
-        try {
-          imageDataUrl = await generateReceiptJpegDataUrl(cardEl);
-        } catch (imgErr) {
-          console.warn('Bill image capture fallback to text:', imgErr);
-        }
+      if (!cardEl) {
+        setToastMsg('❌ Bill image card not ready. Cannot send text-only bill.');
+        return;
+      }
+
+      let imageDataUrl: string;
+      try {
+        imageDataUrl = await generateReceiptJpegDataUrl(cardEl);
+      } catch (imgErr) {
+        console.error('Bill image capture failed:', imgErr);
+        setToastMsg('❌ Failed to generate bill image. Bill was NOT sent as plain text.');
+        return;
       }
 
       const res = await fetch('/api/whatsapp/send', {
@@ -155,26 +160,20 @@ export function PurchaseSummaryCard({
         body: JSON.stringify({
           to: phone,
           message: textMsg,
-          ...(imageDataUrl ? { image: imageDataUrl } : {}),
+          image: imageDataUrl,
+          requireImage: true,
+          messageType: 'PURCHASE_SUMMARY',
         }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setToastMsg(
-          imageDataUrl
-            ? `Bill image + summary sent automatically to ${customerName || 'customer'}!`
-            : `WhatsApp bill sent automatically to ${customerName || 'customer'}!`
-        );
+        setToastMsg(`✅ Bill image + summary sent automatically to ${customerName || 'customer'}!`);
       } else {
-        const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
-        window.open(chatUrl, '_blank', 'noopener,noreferrer');
-        setToastMsg(`Bot issue: ${data?.error || 'Opened in WhatsApp Web'}`);
+        setToastMsg(`❌ Bot error: ${data?.error || 'Could not send bill image + summary.'}`);
       }
     } catch {
-      const chatUrl = getWhatsAppDirectUrl(phone, textMsg);
-      window.open(chatUrl, '_blank', 'noopener,noreferrer');
-      setToastMsg('Network error. Opened in WhatsApp Web.');
+      setToastMsg('❌ Network error. Bill image was not sent.');
     } finally {
       setIsSendingDirect(false);
       setTimeout(() => setToastMsg(null), 5000);

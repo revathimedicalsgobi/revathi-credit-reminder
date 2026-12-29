@@ -11,7 +11,6 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
   jidNormalizedUser,
-  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 import { useSupabaseAuthState } from './supabase-auth.js';
 
@@ -69,7 +68,6 @@ let sentTodayDate = getIstDateString();
 let sentTodayCount = 0;
 const recentFingerprints = new Map(); // fingerprint -> timestamp (60s dedupe)
 const autoReplyCooldowns = new Map(); // phone -> timestamp
-const awaitingScreenshotPhones = new Map(); // phone -> expiresAt timestamp (24h)
 
 function resetDailyCounterIfNeeded() {
   const today = getIstDateString();
@@ -109,29 +107,6 @@ function isBalanceQuery(text) {
   return /^(hi\s+|hello\s+)?(balance|bal|due|pending|statement|bill|paaki|pakki|bakki|baki|kadan|kanakku|பாக்கி|கணக்கு|பில்|பேலன்ஸ்|நிலுவை)/i.test(clean);
 }
 
-function isAlreadyPaidReply(text) {
-  const clean = String(text || '').trim().toLowerCase();
-  if (!clean || clean.length > 80) return false;
-  return /^(1|1️⃣|already\s*paid|i\s*(have\s*)?paid|paid(\s+already|\s+now|\s+today)?|payment\s*(done|sent|completed)|done|sent|transferred|gpay\s*done|phonepe\s*done|பணம்\s*கட்டிட்டேன்|கட்டிட்டேன்|அனுப்பிட்டேன்|செலுத்திவிட்டேன்|கட்டியாச்சு)\b/i.test(
-    clean
-  );
-}
-
-function isWillPayReply(text) {
-  const clean = String(text || '').trim().toLowerCase();
-  if (!clean || clean.length > 80) return false;
-  return /^(2|2️⃣|i\s*will\s*pay|will\s*pay(\s+soon|\s+later|\s+tomorrow)?|pay\s*(later|soon|tomorrow)|tomorrow|evening|later|ok\s*i\s*will\s*pay|கட்டுறேன்|செலுத்துவேன்|நாளைக்கு|பிறகு)\b/i.test(
-    clean
-  );
-}
-
-function looksLikePaymentCaption(text) {
-  const clean = String(text || '').trim().toLowerCase();
-  return /(paid|payment|gpay|phonepe|paytm|upi|utr|txn|transaction|ref|done|sent|screenshot|பணம்|கட்டிட்டேன்|அனுப்பிட்டேன்)/i.test(
-    clean
-  );
-}
-
 function isAuthorized(req) {
   if (!BOT_API_KEY) return true;
   const authHeader = req.headers.authorization || '';
@@ -154,26 +129,6 @@ function extractTextFromMessage(message) {
     message.imageMessage?.caption ||
     ''
   );
-}
-
-async function notifyAppIncomingEvent({ phone, eventType, messageText, hasImage = false }) {
-  if (!APP_URL) return null;
-  try {
-    const res = await fetch(`${APP_URL}/api/whatsapp/incoming-event`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(BOT_API_KEY ? { 'x-bot-key': BOT_API_KEY } : {}),
-      },
-      body: JSON.stringify({ phone, eventType, messageText, hasImage }),
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err) {
-    console.warn('[INCOMING EVENT] App notify skipped:', err?.message || err);
-    return null;
-  }
 }
 
 async function sendDirectInternalMessage(toPhone, text, imageDataUrl = null, source = 'auto-reply') {
@@ -199,105 +154,8 @@ async function handleIncomingAutoReply(msg) {
 
     const senderPhone = remoteJid.replace('@s.whatsapp.net', '').replace(/:\d+$/, '');
     const text = extractTextFromMessage(msg.message);
-    const hasImage = Boolean(msg.message?.imageMessage);
-    const awaitingUntil = awaitingScreenshotPhones.get(senderPhone) || 0;
-    const isAwaitingScreenshot = awaitingUntil > Date.now();
 
-    // 1. Payment screenshot image (when customer previously replied "1 - Already Paid" OR captioned as payment)
-    if (hasImage && (isAwaitingScreenshot || looksLikePaymentCaption(text))) {
-      awaitingScreenshotPhones.delete(senderPhone);
-      let screenshotDataUrl = null;
-      try {
-        const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger });
-        const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
-        screenshotDataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
-      } catch (err) {
-        console.warn('[SCREENSHOT DOWNLOAD]', err?.message || err);
-      }
-
-      const appRes = await notifyAppIncomingEvent({
-        phone: senderPhone,
-        eventType: 'PAYMENT_SCREENSHOT',
-        messageText: text || '',
-        hasImage: Boolean(screenshotDataUrl),
-      });
-
-      const customerAck =
-        appRes?.reply ||
-        `நன்றி! ✅ உங்கள் Payment Screenshot கிடைத்தது. சரிபார்த்து விரைவில் ரசீது (Receipt) அனுப்புகிறோம்! 🙏\n\n— *${SHOP_NAME}*`;
-      sendDirectInternalMessage(senderPhone, customerAck, null, 'screenshot-ack');
-
-      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
-      const ownerAlert =
-        appRes?.ownerAlertText ||
-        `✅ *PAYMENT SCREENSHOT RECEIVED!*\n\n📞 *Phone:* +${senderPhone}${text ? `\n📝 *Note:* ${text}` : ''}\n\n👉 சரிபார்த்து App-ல் *Mark Paid* செய்யவும்!`;
-      if (ownerPhone && ownerPhone !== senderPhone) {
-        sendDirectInternalMessage(ownerPhone, ownerAlert, screenshotDataUrl, 'owner-alert');
-      }
-      return;
-    }
-
-    // 2. Customer replied "1" / "Already Paid"
-    if (isAlreadyPaidReply(text)) {
-      awaitingScreenshotPhones.set(senderPhone, Date.now() + 24 * 60 * 60 * 1000);
-      const appRes = await notifyAppIncomingEvent({
-        phone: senderPhone,
-        eventType: 'REPLY_ALREADY_PAID',
-        messageText: text,
-      });
-
-      const askScreenshotReply =
-        appRes?.reply ||
-        `நன்றி! 🙏\n\nஉங்கள் *Payment Screenshot* (GPay / PhonePe / Paytm / UPI) அல்லது *Transaction ID*-ஐ இங்கே அனுப்பவும்.\n\n📸 *Kindly send your payment screenshot here.*\nசரிபார்த்ததும் உடனே ரசீது அனுப்புகிறோம்! ✅\n\n— *${SHOP_NAME}*`;
-      sendDirectInternalMessage(senderPhone, askScreenshotReply, null, 'ask-screenshot');
-
-      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
-      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
-        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
-      }
-      return;
-    }
-
-    // 3. Customer replied "2" / "I will Pay"
-    if (isWillPayReply(text)) {
-      const appRes = await notifyAppIncomingEvent({
-        phone: senderPhone,
-        eventType: 'REPLY_WILL_PAY',
-        messageText: text,
-      });
-
-      const willPayReply =
-        appRes?.reply ||
-        `நன்றி! 🙏 உங்கள் பதிலைப் பதிவு செய்துவிட்டோம். பணம் செலுத்தியதும் *"1"* அல்லது *Payment Screenshot* அனுப்பவும்.\n\n— *${SHOP_NAME}*`;
-      sendDirectInternalMessage(senderPhone, willPayReply, null, 'will-pay-ack');
-
-      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
-      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
-        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
-      }
-      return;
-    }
-
-    // 4. Customer sent a Transaction ID / UTR text while awaiting screenshot
-    if (isAwaitingScreenshot && text && /(utr|txn|ref|id|\b\d{10,16}\b)/i.test(text)) {
-      awaitingScreenshotPhones.delete(senderPhone);
-      const appRes = await notifyAppIncomingEvent({
-        phone: senderPhone,
-        eventType: 'PAYMENT_SCREENSHOT',
-        messageText: text,
-        hasImage: false,
-      });
-      if (appRes?.reply) {
-        sendDirectInternalMessage(senderPhone, appRes.reply, null, 'txn-ack');
-      }
-      const ownerPhone = appRes?.ownerPhone || OWNER_WHATSAPP_NUMBER;
-      if (appRes?.ownerAlertText && ownerPhone && ownerPhone !== senderPhone) {
-        sendDirectInternalMessage(ownerPhone, appRes.ownerAlertText, null, 'owner-alert');
-      }
-      return;
-    }
-
-    // 5. Existing Auto Balance Inquiry Reply (ONLY for saved credit customers!)
+    // Auto Balance Inquiry Reply (ONLY for saved credit customers!)
     if (!APP_URL || !isBalanceQuery(text)) return;
 
     const lastReply = autoReplyCooldowns.get(senderPhone) || 0;

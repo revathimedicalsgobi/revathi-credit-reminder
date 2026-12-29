@@ -434,7 +434,8 @@ function NewPurchaseContent() {
         bill_number: billNumber.trim() || undefined,
         customer_name: customerName.trim(),
         whatsapp_number: whatsappNumber.trim(),
-        send_whatsapp: sendWhatsApp,
+        // Never let the server send text-only bill summary; client sends A5 bill image + caption on the bill page
+        send_whatsapp: false,
         reminders_enabled: enableReminders,
         items: items
           .filter((it) => it.itemName.trim())
@@ -459,7 +460,8 @@ function NewPurchaseContent() {
       }
 
       setShowConfirmModal(false);
-      router.push(`/purchases/${data.purchaseId}?created=true`);
+      const nextQuery = sendWhatsApp ? 'created=true&autoSendBill=true' : 'created=true';
+      router.push(`/purchases/${data.purchaseId}?${nextQuery}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'An error occurred while creating purchase.';
       setFormError(msg);
@@ -888,10 +890,10 @@ function NewPurchaseContent() {
                   />
                   <div>
                     <span className="text-xs font-semibold text-slate-800 block">
-                      Send Sale Bill Summary via WhatsApp upon confirmation
+                      Send Bill Image + Summary via WhatsApp upon confirmation
                     </span>
                     <span className="text-[11px] text-slate-400 block">
-                      Enabled by default. Uncheck if you want to save without sending the bill summary now.
+                      Always sends the A5 bill image with text caption automatically (never text-only).
                     </span>
                   </div>
                 </label>

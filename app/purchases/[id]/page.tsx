@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import {
@@ -37,6 +37,7 @@ import {
   buildWhatsAppReminderText,
   buildWhatsAppThankYouText,
   buildWhatsAppSummaryText,
+  generateReceiptJpegDataUrl,
   getWhatsAppDirectUrl,
 } from '@/lib/whatsapp-share';
 
@@ -47,6 +48,8 @@ function PurchaseDetailContent() {
   const purchaseId = params.id as string;
   const isJustCreated = searchParams.get('created') === 'true';
   const isJustUpdated = searchParams.get('updated') === 'true';
+  const shouldAutoSendBill = searchParams.get('autoSendBill') === 'true';
+  const autoSendTriggeredRef = useRef(false);
 
   const [purchase, setPurchase] = useState<Purchase | null>(null);
   const [previousBalance, setPreviousBalance] = useState<number>(0);
@@ -166,12 +169,74 @@ function PurchaseDetailContent() {
     fetchPurchase();
   }, [fetchPurchase]);
 
-  const handleSendWhatsApp = async (messageType: 'PURCHASE_SUMMARY' | 'PAYMENT_REMINDER') => {
+  const handleSendWhatsApp = useCallback(async (messageType: 'PURCHASE_SUMMARY' | 'PAYMENT_REMINDER') => {
     setIsSendingWhatsApp(true);
     setActionSuccessMsg(null);
     setError(null);
 
     try {
+      // Compulsory bill image + text caption for PURCHASE_SUMMARY (never send plain text alone!)
+      if (messageType === 'PURCHASE_SUMMARY') {
+        if (!purchase) {
+          throw new Error('Bill details not loaded yet.');
+        }
+        const phone = purchase.customer?.whatsapp_number || '';
+        if (!phone) {
+          throw new Error('No WhatsApp number available for this customer.');
+        }
+        const cardEl = document.getElementById('purchase-summary-card-capture');
+        if (!cardEl) {
+          throw new Error('Bill image card is not ready yet. Please try again in a second.');
+        }
+
+        const imageDataUrl = await generateReceiptJpegDataUrl(cardEl);
+        const textMsg = buildWhatsAppSummaryText({
+          customerName: purchase.customer?.name || 'Customer',
+          recipientPhone: phone,
+          purchaseDate: purchase.purchase_date,
+          items: (purchase.items || []).map((i: any) => ({
+            itemName: i.item_name,
+            quantity: Number(i.quantity),
+            mrp: Number(i.mrp),
+            discount_amount: Number(i.discount || 0),
+            grossAmount: Number(i.gross_amount || Number(i.quantity) * Number(i.mrp)),
+            netAmount: Number(i.net_amount),
+          })),
+          grossTotal: Number(purchase.gross_total || 0),
+          totalDiscount: Number(purchase.total_discount || 0),
+          amountPayable: Number(purchase.amount_payable || 0),
+          paidAmount: Number(purchase.paid_amount || 0),
+          balanceDue: purchase.balance_due,
+          pharmacyName,
+          upiId,
+          previousBalance,
+          cumulativeTotal,
+          dateWisePendingBills,
+        });
+
+        const res = await fetch('/api/whatsapp/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: phone,
+            message: textMsg,
+            image: imageDataUrl,
+            purchaseId: purchase.id,
+            messageType: 'PURCHASE_SUMMARY',
+            requireImage: true,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data?.error || 'Failed to send bill image + summary on WhatsApp');
+        }
+
+        setActionSuccessMsg(`✅ Bill image + summary sent on WhatsApp! (ID: ${data.messageId || 'OK'})`);
+        fetchPurchase();
+        return;
+      }
+
       const res = await fetch(`/api/purchases/${purchaseId}/send-whatsapp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -187,11 +252,28 @@ function PurchaseDetailContent() {
       fetchPurchase();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'WhatsApp dispatch error';
-      setError(msg);
+      window.alert(`❌ ${msg}`);
     } finally {
       setIsSendingWhatsApp(false);
     }
-  };
+  }, [purchase, purchaseId, pharmacyName, upiId, previousBalance, cumulativeTotal, dateWisePendingBills, fetchPurchase]);
+
+  // Auto-send A5 bill image + summary once when redirected from New/Edit Bill with sendWhatsApp=true
+  useEffect(() => {
+    if (!shouldAutoSendBill || !purchase || loading || autoSendTriggeredRef.current) return;
+    autoSendTriggeredRef.current = true;
+    const timer = setTimeout(async () => {
+      // Strip autoSendBill right when sending starts so refreshing never double-sends
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.delete('autoSendBill');
+      const cleanQuery = nextParams.toString();
+      router.replace(cleanQuery ? `/purchases/${purchaseId}?${cleanQuery}` : `/purchases/${purchaseId}`, {
+        scroll: false,
+      });
+      await handleSendWhatsApp('PURCHASE_SUMMARY');
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [shouldAutoSendBill, purchase, loading, searchParams, router, purchaseId, handleSendWhatsApp]);
 
   const [isSendingDirect, setIsSendingDirect] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);

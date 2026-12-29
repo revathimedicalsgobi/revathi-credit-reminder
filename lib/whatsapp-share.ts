@@ -291,11 +291,6 @@ ${breakdownText}
 
 Please complete the payment at your earliest convenience.
 
-───────────────────────
-👇 *Reply பண்ணுங்க:*
-1️⃣ *Already Paid* (பணம் செலுத்திவிட்டேன்)
-2️⃣ *I will Pay* (விரைவில் செலுத்துவேன்)
-───────────────────────
 Thank you for choosing *${pharmacy}*! 🙏`;
 }
 

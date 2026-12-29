@@ -440,7 +440,7 @@ export default function ContactsAndGreetingsPage() {
             <span>Contact Book & Morning Greetings</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Daily Tamil motivational quotes + Brand Promotional Poster at 10:00 AM with safe 30–40s anti-ban gap, plus customer payment replies.
+            Daily Tamil motivational quotes + Brand Promotional Poster at 10:00 AM with safe 30–40s anti-ban gap.
           </p>
         </div>
 
@@ -455,7 +455,6 @@ export default function ContactsAndGreetingsPage() {
         {[
           { id: 'contacts', label: `Contact Book (${stats.total})`, icon: Users },
           { id: 'greetings', label: 'Daily Greetings & Poster', icon: Sun },
-          { id: 'replies', label: `Payment Replies (${replies.length})`, icon: Bell },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;

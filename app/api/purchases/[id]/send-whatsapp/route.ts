@@ -34,25 +34,14 @@ export async function POST(
     let whatsappResult;
 
     if (messageType === 'PURCHASE_SUMMARY') {
-      whatsappResult = await whatsappProvider.sendPurchaseSummary({
-        customerName: purchase.customer?.name || 'Customer',
-        recipientPhone: purchase.customer?.whatsapp_number || '',
-        purchaseId: purchase.id,
-        purchaseDate: purchase.purchase_date,
-        amountPayable: Number(purchase.amount_payable),
-        grossTotal: Number(purchase.gross_total),
-        totalDiscount: Number(purchase.total_discount),
-        items: (purchase.items || []).map((i: any) => ({
-          itemName: i.item_name,
-          quantity: Number(i.quantity),
-          mrp: Number(i.mrp),
-          discount: Number(i.discount),
-          netAmount: Number(i.net_amount),
-        })),
-        pharmacyName,
-        upiId,
-        paymentQrUrl,
-      });
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'Bills must be sent with the bill image + caption (not plain text). Please send from the bill page so the A5 bill image is attached.',
+        },
+        { status: 400 }
+      );
     } else if (messageType === 'PAYMENT_REMINDER') {
       const pendingDays = getPendingDaysCount(purchase.purchase_date);
       whatsappResult = await whatsappProvider.sendPaymentReminder({

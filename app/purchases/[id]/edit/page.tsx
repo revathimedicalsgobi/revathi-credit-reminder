@@ -300,7 +300,8 @@ function EditPurchaseContent() {
         customer_name: customerName.trim(),
         whatsapp_number: whatsappNumber.trim(),
         purchase_date: purchaseDate ? new Date(purchaseDate).toISOString() : undefined,
-        send_whatsapp: sendWhatsApp,
+        // Never send text-only from server; redirect triggers compulsory A5 bill image + caption send
+        send_whatsapp: false,
         items: items
           .filter((it) => it.itemName.trim())
           .map((it) => ({
@@ -322,7 +323,8 @@ function EditPurchaseContent() {
         throw new Error(data?.error || 'Failed to update bill');
       }
 
-      router.push(`/purchases/${purchaseId}?updated=true`);
+      const nextQuery = sendWhatsApp ? 'updated=true&autoSendBill=true' : 'updated=true';
+      router.push(`/purchases/${purchaseId}?${nextQuery}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'An error occurred while updating bill';
       setFormError(msg);
@@ -684,7 +686,7 @@ function EditPurchaseContent() {
                   className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
                 />
                 <span className="text-xs font-semibold text-slate-700">
-                  Send updated Purchase Summary via WhatsApp after saving
+                  Send updated Bill Image + Summary via WhatsApp after saving
                 </span>
               </label>
 
