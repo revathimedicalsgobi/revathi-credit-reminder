@@ -62,6 +62,7 @@ export interface Purchase {
   whatsapp_status: WhatsAppStatus;
   whatsapp_message_id?: string | null;
   whatsapp_last_sent_at?: string | null;
+  reminders_enabled?: boolean;
   created_at: string;
   updated_at: string;
   customer?: Customer;
@@ -107,6 +108,7 @@ export interface CreatePurchaseInput {
   whatsapp_number: string;
   items: PurchaseInputItem[];
   send_whatsapp?: boolean;
+  reminders_enabled?: boolean;
 }
 
 export interface UpdatePurchaseInput {
@@ -116,6 +118,7 @@ export interface UpdatePurchaseInput {
   purchase_date?: string;
   items: PurchaseInputItem[];
   send_whatsapp?: boolean;
+  reminders_enabled?: boolean;
 }
 
 export interface ReceiptBillAllocation {

@@ -71,6 +71,7 @@ function NewPurchaseContent() {
   const [customerName, setCustomerName] = useState(searchParams.get('name') || '');
   const [whatsappNumber, setWhatsappNumber] = useState(searchParams.get('phone') || '');
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
+  const [enableReminders, setEnableReminders] = useState(true);
 
   // Instant Save to Master state
   const [isSavingToMaster, setIsSavingToMaster] = useState(false);
@@ -434,6 +435,7 @@ function NewPurchaseContent() {
         customer_name: customerName.trim(),
         whatsapp_number: whatsappNumber.trim(),
         send_whatsapp: sendWhatsApp,
+        reminders_enabled: enableReminders,
         items: items
           .filter((it) => it.itemName.trim())
           .map((it) => ({
@@ -876,17 +878,41 @@ function NewPurchaseContent() {
 
             {/* 3. Delivery Option & Process CTA */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sendWhatsApp}
-                  onChange={(e) => setSendWhatsApp(e.target.checked)}
-                  className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
-                />
-                <span className="text-xs font-semibold text-slate-700">
-                  Send Sale Bill Summary via WhatsApp upon confirmation
-                </span>
-              </label>
+              <div className="space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendWhatsApp}
+                    onChange={(e) => setSendWhatsApp(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800 block">
+                      Send Sale Bill Summary via WhatsApp upon confirmation
+                    </span>
+                    <span className="text-[11px] text-slate-400 block">
+                      Enabled by default. Uncheck if you want to save without sending the bill summary now.
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 cursor-pointer pt-2.5 border-t border-slate-100">
+                  <input
+                    type="checkbox"
+                    checked={enableReminders}
+                    onChange={(e) => setEnableReminders(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800 block">
+                      Enable Payment Reminder Notifications for this bill
+                    </span>
+                    <span className="text-[11px] text-slate-400 block">
+                      Enabled by default. Uncheck to disable daily &amp; bulk payment reminders for this bill.
+                    </span>
+                  </div>
+                </label>
+              </div>
 
               <button
                 type="submit"
@@ -952,6 +978,7 @@ function NewPurchaseContent() {
         previousBalance={Number(matchedCustomer?.outstanding_balance || 0)}
         cumulativeTotal={Number(matchedCustomer?.outstanding_balance || 0) + calculation.amount_payable}
         sendWhatsApp={sendWhatsApp}
+        enableReminders={enableReminders}
         isProcessing={isProcessing}
         errorMessage={formError}
       />

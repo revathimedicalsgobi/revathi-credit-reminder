@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getTodayIstDateString } from '@/lib/contacts-storage';
 import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { computePurchasePaymentDetails } from '@/lib/payment-helpers';
+import { computePurchasePaymentDetails, getPurchaseRemindersEnabled } from '@/lib/payment-helpers';
 import { sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
 import { buildWhatsAppReminderText, buildWhatsAppCustomerStatementText } from '@/lib/whatsapp-share';
 
@@ -68,6 +69,9 @@ export async function POST(request: NextRequest) {
 
       const paymentDetails = computePurchasePaymentDetails(p, p.audit_logs || []);
       if (paymentDetails.balance_due <= 0) continue;
+
+      // Skip bills where reminder notification was disabled during bill creation / on bill page
+      if (!getPurchaseRemindersEnabled(p.id, p.audit_logs || [])) continue;
 
       const pDate = new Date(p.purchase_date);
       const diffTime = Math.abs(now.getTime() - pDate.getTime());
@@ -175,7 +179,7 @@ export async function POST(request: NextRequest) {
     }> = [];
 
     const delayMs = Math.max(1000, delaySeconds * 1000);
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getTodayIstDateString();
 
     for (let i = 0; i < targetCustomers.length; i++) {
       const target = targetCustomers[i];

@@ -8,7 +8,11 @@ import {
   getTodayIstDateString,
 } from '@/lib/contacts-storage';
 import { getDailyTamilQuote, buildMorningGreetingCaption } from '@/lib/tamil-quotes';
-import { sendWhatsAppGatewayImage, sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
+import {
+  checkWhatsAppGatewayStatus,
+  sendWhatsAppGatewayImage,
+  sendWhatsAppGatewayMessage,
+} from '@/lib/whatsapp-gateway';
 import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 
 export const dynamic = 'force-dynamic';
@@ -56,6 +60,10 @@ async function handleMorningGreetings(request: NextRequest) {
 
     // 1. Single test greeting to Owner / test number
     if (isTestSend) {
+      const cleanedTestPhone = String(body.testPhone || '').replace(/[^\d]/g, '');
+      if (cleanedTestPhone.length < 10) {
+        return NextResponse.json({ success: false, error: 'Enter a valid 10-digit WhatsApp number.' }, { status: 400 });
+      }
       const caption = buildMorningGreetingCaption({
         name: body.testName || 'Revathi Medicals',
         quote,
@@ -65,14 +73,14 @@ async function handleMorningGreetings(request: NextRequest) {
 
       const sendRes = config.poster_image
         ? await sendWhatsAppGatewayImage({
-            to: body.testPhone,
+            to: cleanedTestPhone,
             image: config.poster_image,
             caption,
             asyncQueue: false,
             source: 'greeting-test',
           })
         : await sendWhatsAppGatewayMessage({
-            to: body.testPhone,
+            to: cleanedTestPhone,
             body: caption,
             asyncQueue: false,
             source: 'greeting-test',
@@ -116,10 +124,23 @@ async function handleMorningGreetings(request: NextRequest) {
       });
     }
 
+    // Fail fast if no WhatsApp bot node is connected (avoids N× timeouts across all contacts)
+    const gwStatus = await checkWhatsAppGatewayStatus();
+    if (!gwStatus.connected) {
+      return NextResponse.json(
+        {
+          success: false,
+          queued: 0,
+          error: gwStatus.error || 'No connected WhatsApp bot node available (Shop PC & Render both offline/unlinked).',
+        },
+        { status: 503 }
+      );
+    }
+
     const results = [];
     const greetedIds = new Set<string>();
 
-    // Queue all greetings asynchronously so the bot paces them with 30–40s anti-ban delay (no Vercel timeout!)
+    // Queue all greetings asynchronously so the bot paces them with configured anti-ban delay (no Vercel timeout!)
     for (const contact of eligible) {
       const caption = buildMorningGreetingCaption({
         name: contact.name,
@@ -135,12 +156,16 @@ async function handleMorningGreetings(request: NextRequest) {
             caption,
             asyncQueue: true,
             source: 'morning-greeting',
+            delayMinSeconds: config.delay_min_seconds,
+            delayMaxSeconds: config.delay_max_seconds,
           })
         : await sendWhatsAppGatewayMessage({
             to: contact.whatsapp_number,
             body: caption,
             asyncQueue: true,
             source: 'morning-greeting',
+            delayMinSeconds: config.delay_min_seconds,
+            delayMaxSeconds: config.delay_max_seconds,
           });
 
       if (sendRes.success) {

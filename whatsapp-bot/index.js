@@ -60,14 +60,19 @@ let reconnectTimer = null;
 // Anti-ban queue & stats state
 const sendQueue = [];
 let isProcessingQueue = false;
-let sentTodayDate = new Date().toISOString().slice(0, 10);
+function getIstDateString() {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+let sentTodayDate = getIstDateString();
 let sentTodayCount = 0;
 const recentFingerprints = new Map(); // fingerprint -> timestamp (60s dedupe)
 const autoReplyCooldowns = new Map(); // phone -> timestamp
 const awaitingScreenshotPhones = new Map(); // phone -> expiresAt timestamp (24h)
 
 function resetDailyCounterIfNeeded() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getIstDateString();
   if (today !== sentTodayDate) {
     sentTodayDate = today;
     sentTodayCount = 0;
@@ -82,8 +87,16 @@ function normalizePhone(phone) {
   return digits;
 }
 
-function randomDelayMs() {
-  return Math.floor(MIN_DELAY_MS + Math.random() * (MAX_DELAY_MS - MIN_DELAY_MS));
+function randomDelayMs(customMinMs, customMaxMs) {
+  const minMs =
+    typeof customMinMs === 'number' && Number.isFinite(customMinMs)
+      ? Math.max(10000, Math.min(180000, customMinMs))
+      : MIN_DELAY_MS;
+  const maxMs =
+    typeof customMaxMs === 'number' && Number.isFinite(customMaxMs)
+      ? Math.max(minMs + 1000, Math.min(240000, customMaxMs))
+      : Math.max(minMs + 1000, MAX_DELAY_MS);
+  return Math.floor(minMs + Math.random() * (maxMs - minMs));
 }
 
 function sleep(ms) {
@@ -396,13 +409,20 @@ async function processQueue() {
         job.reject(err);
       }
 
-      // Human-like 30s–40s anti-ban delay between queued messages
+      // Human-like 30s–40s anti-ban delay between queued messages (fast 3s for urgent interactive replies/owner alerts)
       if (sendQueue.length > 0) {
         const nextJob = sendQueue[0];
-        const waitMs =
-          nextJob?.source === 'owner-alert' || nextJob?.source === 'ask-screenshot' || nextJob?.source === 'screenshot-ack'
-            ? 3000
-            : randomDelayMs();
+        const fastSources = new Set([
+          'owner-alert',
+          'ask-screenshot',
+          'screenshot-ack',
+          'will-pay-ack',
+          'txn-ack',
+          'balance-reply',
+        ]);
+        const waitMs = fastSources.has(nextJob?.source)
+          ? 3000
+          : randomDelayMs(nextJob?.delayMinMs, nextJob?.delayMaxMs);
         console.log(`[ANTI-BAN WAIT] Waiting ${(waitMs / 1000).toFixed(1)}s before next message...`);
         await sleep(waitMs);
       }
@@ -412,7 +432,7 @@ async function processQueue() {
   }
 }
 
-function enqueueMessage({ to, message, image, caption, source = 'api', priority = 'normal' }) {
+function enqueueMessage({ to, message, image, caption, source = 'api', priority = 'normal', delayMinMs, delayMaxMs }) {
   resetDailyCounterIfNeeded();
 
   const cleanPhone = normalizePhone(to);
@@ -440,7 +460,7 @@ function enqueueMessage({ to, message, image, caption, source = 'api', priority 
   }
 
   return new Promise((resolve, reject) => {
-    const job = { to: cleanPhone, message, image, caption, source, resolve, reject };
+    const job = { to: cleanPhone, message, image, caption, source, delayMinMs, delayMaxMs, resolve, reject };
     if (priority === 'high') {
       sendQueue.unshift(job);
     } else {
@@ -450,15 +470,21 @@ function enqueueMessage({ to, message, image, caption, source = 'api', priority 
   });
 }
 
-function enqueueMessageAsync({ to, message, image, caption, source = 'batch' }) {
+function enqueueMessageAsync({ to, message, image, caption, source = 'batch', delayMinMs, delayMaxMs }) {
   resetDailyCounterIfNeeded();
   const cleanPhone = normalizePhone(to);
   const queuePosition = sendQueue.length + 1;
-  const avgDelaySec = Math.round((MIN_DELAY_MS + MAX_DELAY_MS) / 2000);
+  const effMinMs =
+    typeof delayMinMs === 'number' && Number.isFinite(delayMinMs) ? Math.max(10000, delayMinMs) : MIN_DELAY_MS;
+  const effMaxMs =
+    typeof delayMaxMs === 'number' && Number.isFinite(delayMaxMs)
+      ? Math.max(effMinMs, delayMaxMs)
+      : Math.max(effMinMs, MAX_DELAY_MS);
+  const avgDelaySec = Math.round((effMinMs + effMaxMs) / 2000);
   const estimatedWaitSeconds = (queuePosition - 1) * avgDelaySec;
 
   // Fire-and-forget enqueue with error logging so HTTP returns immediately (zero Vercel timeout!)
-  enqueueMessage({ to: cleanPhone, message, image, caption, source }).catch((err) => {
+  enqueueMessage({ to: cleanPhone, message, image, caption, source, delayMinMs: effMinMs, delayMaxMs: effMaxMs }).catch((err) => {
     console.error(`[ASYNC QUEUE ERROR] -> +${cleanPhone}:`, err?.message || err);
   });
 
@@ -722,6 +748,8 @@ const server = http.createServer(async (req, res) => {
       const caption = body.caption || message || '';
       const source = body.source || 'api';
       const isAsync = Boolean(body.async);
+      const delayMinMs = typeof body.delayMinMs === 'number' ? body.delayMinMs : undefined;
+      const delayMaxMs = typeof body.delayMaxMs === 'number' ? body.delayMaxMs : undefined;
 
       if (!to || (!message && !image)) {
         sendJson(res, 400, { success: false, error: 'Missing recipient (to) or message/image' });
@@ -733,12 +761,12 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 503, { success: false, error: 'WhatsApp bot is not connected. Scan QR at /qr first.' });
           return;
         }
-        const queued = enqueueMessageAsync({ to, message, image, caption, source });
+        const queued = enqueueMessageAsync({ to, message, image, caption, source, delayMinMs, delayMaxMs });
         sendJson(res, 202, queued);
         return;
       }
 
-      const result = await enqueueMessage({ to, message, image, caption, source });
+      const result = await enqueueMessage({ to, message, image, caption, source, delayMinMs, delayMaxMs });
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, {

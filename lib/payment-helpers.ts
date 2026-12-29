@@ -353,6 +353,37 @@ export function computePurchasePaymentDetails(
 }
 
 /**
+ * Resolves whether automated payment reminder notifications are enabled for a specific bill.
+ * Defaults to true when no REMINDER_SETTING override exists in audit_logs.
+ */
+export function getPurchaseRemindersEnabled(
+  purchaseId: string,
+  auditLogs?: AuditLog[]
+): boolean {
+  if (!auditLogs || auditLogs.length === 0) return true;
+
+  const settingLogs = auditLogs
+    .filter((log) => log.purchase_id === purchaseId && log.new_status === 'REMINDER_SETTING')
+    .sort((a, b) => new Date(b.changed_at || 0).getTime() - new Date(a.changed_at || 0).getTime());
+
+  if (settingLogs.length === 0) return true;
+  const latest = settingLogs[0];
+  if (!latest.notes) return true;
+
+  try {
+    const parsed = JSON.parse(latest.notes);
+    if (typeof parsed.reminders_enabled === 'boolean') {
+      return parsed.reminders_enabled;
+    }
+  } catch {
+    // Fallback for plain text
+    const trimmed = latest.notes.trim().toLowerCase();
+    if (trimmed === 'false' || trimmed === 'disabled' || trimmed === 'off') return false;
+  }
+  return true;
+}
+
+/**
  * Enriches a single purchase object with computed partial payment details and Bill Number
  */
 export function enrichPurchaseWithPayments(
@@ -377,5 +408,6 @@ export function enrichPurchaseWithPayments(
     balance_due: details.balance_due,
     payment_status: details.payment_status,
     payments: details.payments,
+    reminders_enabled: getPurchaseRemindersEnabled(purchase.id, logs),
   };
 }

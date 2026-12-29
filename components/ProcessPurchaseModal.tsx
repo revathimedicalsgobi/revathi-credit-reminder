@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { formatINR } from '@/lib/calculations';
-import { Send, CheckCircle2, X, AlertCircle } from 'lucide-react';
+import { Send, CheckCircle2, X, AlertCircle, Bell, BellOff } from 'lucide-react';
 
 interface ProcessPurchaseModalProps {
   isOpen: boolean;
@@ -14,6 +14,7 @@ interface ProcessPurchaseModalProps {
   previousBalance?: number;
   cumulativeTotal?: number;
   sendWhatsApp: boolean;
+  enableReminders?: boolean;
   isProcessing: boolean;
   errorMessage?: string | null;
 }
@@ -28,6 +29,7 @@ export function ProcessPurchaseModal({
   previousBalance = 0,
   cumulativeTotal,
   sendWhatsApp,
+  enableReminders = true,
   isProcessing,
   errorMessage,
 }: ProcessPurchaseModalProps) {
@@ -97,6 +99,26 @@ export function ProcessPurchaseModal({
                     ? `Credit bill & cumulative date-wise statement will be saved and sent to ${whatsappNumber}.`
                     : `Sale summary will be saved and sent to ${whatsappNumber} via official WhatsApp API.`)
                 : 'Sale will be saved as Pending without sending a WhatsApp message.'}
+            </p>
+          </div>
+
+          <div
+            className={`flex items-start gap-2.5 p-3 rounded-xl text-xs border ${
+              enableReminders
+                ? 'bg-sky-50 text-sky-900 border-sky-200'
+                : 'bg-slate-50 text-slate-600 border-slate-200'
+            }`}
+          >
+            {enableReminders ? (
+              <Bell className="w-4 h-4 text-sky-600 mt-0.5 flex-shrink-0" />
+            ) : (
+              <BellOff className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
+            )}
+            <p>
+              <strong className="font-bold">Payment Reminders: </strong>
+              {enableReminders
+                ? 'Enabled — daily/bulk payment reminders will be sent while this bill is pending.'
+                : 'Disabled — no automated payment reminders will be sent for this bill.'}
             </p>
           </div>
 

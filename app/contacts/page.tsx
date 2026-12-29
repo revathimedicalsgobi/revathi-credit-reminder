@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import {
   Users,
   Sun,
@@ -53,6 +54,7 @@ interface GreetingsConfig {
 interface PaymentReplyRecord {
   id: string;
   phone: string;
+  customer_id?: string | null;
   customer_name: string;
   reply_type: 'ALREADY_PAID' | 'WILL_PAY' | 'SCREENSHOT_RECEIVED';
   message_text?: string | null;
@@ -300,7 +302,13 @@ export default function ContactsAndGreetingsPage() {
         setConfig((prev) => (prev ? { ...prev, poster_image: dataUrl } : prev));
         showToast('success', `Poster ready (${Math.round(dataUrl.length / 1024)} KB). Click "Save Greetings Settings"!`);
       };
+      img.onerror = () => {
+        showToast('error', 'Could not read image file. Please select a valid JPG or PNG poster.');
+      };
       img.src = String(reader.result);
+    };
+    reader.onerror = () => {
+      showToast('error', 'Failed to load image file.');
     };
     reader.readAsDataURL(file);
   };
@@ -564,7 +572,7 @@ export default function ContactsAndGreetingsPage() {
           {showAddForm && (
             <form
               onSubmit={handleAddContact}
-              className="bg-emerald-50/60 p-5 rounded-2xl border border-emerald-200 grid grid-cols-1 sm:grid-cols-4 gap-3"
+              className="bg-emerald-50/60 p-5 rounded-2xl border border-emerald-200 grid grid-cols-1 sm:grid-cols-5 gap-3"
             >
               <input
                 type="text"
@@ -592,6 +600,13 @@ export default function ContactsAndGreetingsPage() {
                 <option value="VIP">VIP</option>
                 <option value="FAMILY">Family</option>
               </select>
+              <input
+                type="text"
+                placeholder="Notes (optional)"
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+              />
               <button
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
@@ -688,6 +703,20 @@ export default function ContactsAndGreetingsPage() {
       )}
 
       {/* TAB 2: MORNING GREETINGS & PROMOTIONAL POSTER */}
+      {activeTab === 'greetings' && !config && (
+        <div className="bg-white p-12 rounded-2xl border border-slate-200 shadow-sm text-center space-y-3">
+          <Sun className="w-8 h-8 text-amber-400 mx-auto" />
+          <p className="text-sm font-bold text-slate-700">Loading Greetings Settings...</p>
+          <button
+            onClick={loadGreetings}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
       {activeTab === 'greetings' && config && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left: Config & Poster Upload */}
@@ -895,7 +924,7 @@ export default function ContactsAndGreetingsPage() {
           <div className="p-4 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Incoming Customer Replies (`1 - Already Paid` / `2 - I will Pay` / Screenshots)
+                Incoming Customer Replies (1 - Already Paid / 2 - I will Pay / Screenshots)
               </h2>
               <p className="text-xs text-slate-500">
                 Actual payment screenshot photos are also forwarded directly to your owner WhatsApp (+{config?.owner_whatsapp_number || '919698455732'}).
@@ -921,7 +950,16 @@ export default function ContactsAndGreetingsPage() {
                 <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900">{r.customer_name}</span>
+                      {r.customer_id ? (
+                        <Link
+                          href={`/customers/${r.customer_id}`}
+                          className="font-bold text-sm text-emerald-700 hover:underline"
+                        >
+                          {r.customer_name}
+                        </Link>
+                      ) : (
+                        <span className="font-bold text-sm text-slate-900">{r.customer_name}</span>
+                      )}
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                           r.reply_type === 'SCREENSHOT_RECEIVED'

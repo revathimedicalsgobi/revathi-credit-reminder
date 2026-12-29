@@ -11,18 +11,28 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 function isValidBotKey(req: NextRequest): boolean {
-  const expected = (process.env.WHATSAPP_BOT_API_KEY || '').trim();
-  if (!expected) return false; // Refuse unconfigured lookups so customer data stays private
+  const expectedKeys = [
+    process.env.WHATSAPP_BOT_API_KEY,
+    process.env.WHATSAPP_BOT_PRIMARY_API_KEY,
+    process.env.WHATSAPP_BOT_BACKUP_API_KEY,
+  ]
+    .map((k) => (k || '').trim())
+    .filter(Boolean);
+
+  if (expectedKeys.length === 0) return false; // Refuse unconfigured lookups so customer data stays private
   const provided = String(
     req.headers.get('x-bot-key') ||
       (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
   ).trim();
   if (!provided) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
-  } catch {
-    return false;
-  }
+
+  return expectedKeys.some((expected) => {
+    try {
+      return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+    } catch {
+      return false;
+    }
+  });
 }
 
 export async function GET(request: NextRequest) {

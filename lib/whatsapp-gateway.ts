@@ -282,11 +282,15 @@ export async function sendWhatsAppGatewayMessage({
   body,
   asyncQueue = false,
   source = 'api',
+  delayMinSeconds,
+  delayMaxSeconds,
 }: {
   to: string;
   body: string;
   asyncQueue?: boolean;
   source?: string;
+  delayMinSeconds?: number;
+  delayMaxSeconds?: number;
 }): Promise<SendMessageResponse> {
   const cleanTo = formatPhoneForGateway(to);
   if (!cleanTo || cleanTo.length < 10) {
@@ -301,6 +305,8 @@ export async function sendWhatsAppGatewayMessage({
     message: body,
     async: asyncQueue,
     source,
+    ...(typeof delayMinSeconds === 'number' ? { delayMinMs: Math.round(delayMinSeconds * 1000) } : {}),
+    ...(typeof delayMaxSeconds === 'number' ? { delayMaxMs: Math.round(delayMaxSeconds * 1000) } : {}),
   });
 }
 
@@ -314,12 +320,16 @@ export async function sendWhatsAppGatewayImage({
   caption,
   asyncQueue = false,
   source = 'api',
+  delayMinSeconds,
+  delayMaxSeconds,
 }: {
   to: string;
   image: string; // URL or base64 data URI
   caption?: string;
   asyncQueue?: boolean;
   source?: string;
+  delayMinSeconds?: number;
+  delayMaxSeconds?: number;
 }): Promise<SendMessageResponse> {
   const cleanTo = formatPhoneForGateway(to);
   if (!cleanTo || cleanTo.length < 10) {
@@ -335,5 +345,7 @@ export async function sendWhatsAppGatewayImage({
     caption: caption || '',
     async: asyncQueue,
     source,
+    ...(typeof delayMinSeconds === 'number' ? { delayMinMs: Math.round(delayMinSeconds * 1000) } : {}),
+    ...(typeof delayMaxSeconds === 'number' ? { delayMaxMs: Math.round(delayMaxSeconds * 1000) } : {}),
   });
 }

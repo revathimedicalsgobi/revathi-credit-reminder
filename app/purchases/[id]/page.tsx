@@ -20,6 +20,8 @@ import {
   Receipt,
   Check,
   Trash2,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { Purchase, PaymentMode, ReceiptDetails } from '@/lib/types';
 import { formatINR } from '@/lib/calculations';
@@ -62,6 +64,36 @@ function PurchaseDetailContent() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const [isTogglingReminder, setIsTogglingReminder] = useState(false);
+
+  const handleToggleBillReminders = async () => {
+    if (!purchase) return;
+    const currentEnabled = purchase.reminders_enabled !== false;
+    const nextEnabled = !currentEnabled;
+    setIsTogglingReminder(true);
+    try {
+      const res = await fetch(`/api/purchases/${purchaseId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reminders_enabled: nextEnabled }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to update reminder setting');
+      setPurchase((prev) => (prev ? { ...prev, reminders_enabled: nextEnabled } : prev));
+      setActionSuccessMsg(
+        nextEnabled
+          ? 'Payment reminders enabled for this bill.'
+          : 'Payment reminders disabled for this bill.'
+      );
+      setTimeout(() => setActionSuccessMsg(null), 4000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update reminder setting';
+      window.alert(msg);
+    } finally {
+      setIsTogglingReminder(false);
+    }
+  };
 
   const handleDeleteBill = async () => {
     setIsDeleting(true);
@@ -437,6 +469,30 @@ function PurchaseDetailContent() {
 
           {isPending && (
             <>
+              <button
+                type="button"
+                onClick={handleToggleBillReminders}
+                disabled={isTogglingReminder}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border rounded-xl shadow-xs transition-all disabled:opacity-50 ${
+                  purchase.reminders_enabled !== false
+                    ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-300'
+                }`}
+                title="Enable or disable automated daily/bulk payment reminders for this bill"
+              >
+                {purchase.reminders_enabled !== false ? (
+                  <>
+                    <Bell className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Reminders ON</span>
+                  </>
+                ) : (
+                  <>
+                    <BellOff className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Reminders OFF</span>
+                  </>
+                )}
+              </button>
+
               {previousBalance > 0 && (
                 <button
                   onClick={handleSendCumulativeStatement}

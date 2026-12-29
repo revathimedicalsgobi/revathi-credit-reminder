@@ -48,6 +48,7 @@ export const CreatePurchaseSchema = z.object({
   }),
   items: z.array(PurchaseItemSchema).min(1, 'At least one purchase item is required'),
   send_whatsapp: z.boolean().optional().default(true),
+  reminders_enabled: z.boolean().optional().default(true),
 });
 
 export const UpdatePurchaseSchema = z.object({
@@ -59,6 +60,7 @@ export const UpdatePurchaseSchema = z.object({
   purchase_date: z.string().optional(),
   items: z.array(PurchaseItemSchema).min(1, 'At least one purchase item is required'),
   send_whatsapp: z.boolean().optional().default(false),
+  reminders_enabled: z.boolean().optional(),
 });
 
 export const RecordPaymentSchema = z.object({

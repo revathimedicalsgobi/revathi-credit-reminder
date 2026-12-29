@@ -360,6 +360,57 @@ export async function PUT(
   }
 }
 
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const supabase = createAdminClient();
+    const purchaseId = params.id;
+    const body = await request.json().catch(() => ({}));
+
+    if (typeof body.reminders_enabled !== 'boolean') {
+      return NextResponse.json(
+        { error: 'reminders_enabled boolean is required' },
+        { status: 400 }
+      );
+    }
+
+    const { data: purchase, error: fetchErr } = await supabase
+      .from('purchases')
+      .select('id, payment_status')
+      .eq('id', purchaseId)
+      .maybeSingle();
+
+    if (fetchErr || !purchase) {
+      return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
+    }
+
+    const { error: insertErr } = await supabase.from('audit_logs').insert({
+      purchase_id: purchaseId,
+      previous_status: purchase.payment_status || 'PENDING',
+      new_status: 'REMINDER_SETTING',
+      notes: JSON.stringify({
+        type: 'REMINDER_SETTING',
+        reminders_enabled: body.reminders_enabled,
+      }),
+    });
+
+    if (insertErr) {
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      purchaseId,
+      reminders_enabled: body.reminders_enabled,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to update reminder setting';
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
+
 export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }

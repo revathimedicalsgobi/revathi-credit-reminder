@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
+import { checkWhatsAppGatewayStatus, sendWhatsAppGatewayMessage } from '@/lib/whatsapp-gateway';
 import { buildWhatsAppReminderText } from '@/lib/whatsapp-share';
-import { computePurchasePaymentDetails } from '@/lib/payment-helpers';
+import { computePurchasePaymentDetails, getPurchaseRemindersEnabled } from '@/lib/payment-helpers';
 import { getPendingDaysCount } from '@/lib/utils';
 import { INTERNAL_SETTINGS_NOT_IN } from '@/lib/settings-constants';
 import { getTodayIstDateString } from '@/lib/contacts-storage';
@@ -64,6 +64,8 @@ async function handleDailyReminders(request: NextRequest) {
 
     const todayStr = getTodayIstDateString();
     const results = [];
+    let botChecked = false;
+    let botUnavailableError: string | null = null;
 
     for (const purchase of pendingPurchases || []) {
       const pendingDays = getPendingDaysCount(purchase.purchase_date);
@@ -73,6 +75,11 @@ async function handleDailyReminders(request: NextRequest) {
 
       const paymentDetails = computePurchasePaymentDetails(purchase, purchase.audit_logs || []);
       if (paymentDetails.balance_due <= 0) {
+        continue;
+      }
+
+      // Skip bills where reminder notification was disabled during bill creation / on bill page
+      if (!getPurchaseRemindersEnabled(purchase.id, purchase.audit_logs || [])) {
         continue;
       }
 
@@ -86,6 +93,17 @@ async function handleDailyReminders(request: NextRequest) {
 
       if (existingLog) {
         continue;
+      }
+
+      // Check gateway connectivity once right before the first actual send
+      if (!botChecked) {
+        botChecked = true;
+        const gwStatus = await checkWhatsAppGatewayStatus();
+        if (!gwStatus.connected) {
+          botUnavailableError =
+            gwStatus.error || 'No connected WhatsApp bot node available (Shop PC & Render both offline/unlinked).';
+          break;
+        }
       }
 
       const phone = purchase.customer?.whatsapp_number || '';
@@ -133,6 +151,19 @@ async function handleDailyReminders(request: NextRequest) {
         messageId: sendResult.messageId,
         error: sendResult.error,
       });
+    }
+
+    if (botUnavailableError) {
+      return NextResponse.json(
+        {
+          success: false,
+          executionTime: new Date().toISOString(),
+          remindersQueuedCount: 0,
+          failuresCount: 0,
+          error: botUnavailableError,
+        },
+        { status: 503 }
+      );
     }
 
     return NextResponse.json({

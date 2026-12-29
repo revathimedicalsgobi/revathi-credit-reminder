@@ -121,7 +121,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { customer_name, whatsapp_number, items, send_whatsapp, bill_number: inputBillNumber } = validationResult.data;
+    const {
+      customer_name,
+      whatsapp_number,
+      items,
+      send_whatsapp,
+      reminders_enabled = true,
+      bill_number: inputBillNumber,
+    } = validationResult.data;
     const normalizedPhone = normalizeWhatsAppNumber(whatsapp_number);
 
     let effectiveBillNumber = inputBillNumber && inputBillNumber.trim();
@@ -240,6 +247,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Purchase items creation failed: ${itemsErr.message}` }, { status: 500 });
     }
 
+    // Store per-bill reminder preference only when disabled (default is enabled, no DB migration needed)
+    if (reminders_enabled === false) {
+      await supabase.from('audit_logs').insert({
+        purchase_id: purchase.id,
+        previous_status: 'PENDING',
+        new_status: 'REMINDER_SETTING',
+        notes: JSON.stringify({ type: 'REMINDER_SETTING', reminders_enabled: false }),
+      });
+    }
+
     const { data: settings } = await supabase.from('settings').select('*').not('pharmacy_name', 'in', INTERNAL_SETTINGS_NOT_IN).limit(1).maybeSingle();
     const pharmacyName = settings?.pharmacy_name || 'Revathi Medicals & Distributors';
     const upiId = settings?.upi_id || null;
@@ -314,6 +331,7 @@ export async function POST(request: NextRequest) {
       purchaseId: purchase.id,
       purchase: {
         ...purchase,
+        reminders_enabled,
         items: calculated.items,
         customer: { id: customerId, name: customer_name, whatsapp_number: normalizedPhone },
       },
